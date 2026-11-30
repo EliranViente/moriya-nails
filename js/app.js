@@ -2667,6 +2667,27 @@ document.getElementById('policy-agree')?.addEventListener('click', () => {
   if (hint) hint.textContent = 'אישרת את נהלי הטיפול ✓';
   closePolicyModal();
 });
+// ═══════════════════════════════════════════════════════════════════════════════
+//  PRIVACY POLICY – opened from the footer and from the booking form's notice
+// ═══════════════════════════════════════════════════════════════════════════════
+function openPrivacyModal() {
+  const modal = document.getElementById('privacy-modal');
+  if (modal) modal.style.display = 'flex';
+}
+function closePrivacyModal() {
+  const modal = document.getElementById('privacy-modal');
+  if (modal) modal.style.display = 'none';
+}
+document.querySelectorAll('[data-open-privacy]').forEach(btn =>
+  btn.addEventListener('click', openPrivacyModal));
+document.getElementById('privacy-close')?.addEventListener('click', closePrivacyModal);
+document.getElementById('privacy-modal')?.addEventListener('click', (e) => {
+  if (e.target.id === 'privacy-modal') closePrivacyModal();
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') closePrivacyModal();
+});
+
 // Clear the error highlight as soon as the box is ticked.
 document.getElementById('chk-policy')?.addEventListener('change', (e) => {
   const consent = document.getElementById('policy-consent');

@@ -216,6 +216,89 @@ function restoreResumeHash() {
   if (target) target.scrollIntoView();
 }
 
+// ═══════════════════════════════════════════
+//  PRIVACY CONSENT – asked once per client
+//  A logged-in client who hasn't approved the privacy policy yet gets a window
+//  she can't dismiss: approve (saved on her profile as privacy_accepted_at, so
+//  it never shows again on any device) or log out. The full policy stays one
+//  tap away, both from this window and from the footer.
+// ═══════════════════════════════════════════
+let privacyConsentOpen = false;
+
+function needsPrivacyConsent() {
+  return MoriyaAuth.isLoggedIn() && !MoriyaAuth.isAdmin() &&
+         !!document.getElementById('privacy-modal') &&   // the public site only
+         !(MoriyaAuth.profile && MoriyaAuth.profile.privacy_accepted_at);
+}
+
+function maybeShowPrivacyConsent() {
+  if (privacyConsentOpen || !needsPrivacyConsent()) return;
+  privacyConsentOpen = true;
+
+  const overlay = document.createElement('div');
+  overlay.className = 'modal-overlay privacy-consent-overlay';
+  overlay.innerHTML = `
+    <div class="modal-card privacy-consent-card" role="dialog" aria-modal="true" aria-labelledby="privacy-consent-title">
+      <h3 class="modal-title" id="privacy-consent-title">מדיניות הפרטיות</h3>
+      <p class="privacy-consent-text">
+        ברוכה הבאה למוריה ניילס! 💅<br />
+        לפני שממשיכים, אנא קראי את
+        <button type="button" class="policy-link" id="privacy-consent-read">מדיניות הפרטיות</button>
+        של האתר. השימוש באתר, לרבות קביעת תורים, מותנה באישורך.
+      </p>
+      <label class="privacy-consent-check">
+        <input type="checkbox" id="privacy-consent-chk" />
+        <span>קראתי את מדיניות הפרטיות ואני מסכימה לתנאיה</span>
+      </label>
+      <p class="privacy-consent-error" id="privacy-consent-error" hidden>לא הצלחנו לשמור את האישור. נסי שוב בעוד רגע.</p>
+      <button type="button" class="btn-next" id="privacy-consent-accept" disabled>אישור והמשך ✓</button>
+      <button type="button" class="privacy-consent-decline" id="privacy-consent-decline">לא מסכימה – התנתקות</button>
+    </div>`;
+  document.body.appendChild(overlay);
+
+  const chk    = overlay.querySelector('#privacy-consent-chk');
+  const accept = overlay.querySelector('#privacy-consent-accept');
+  const errBox = overlay.querySelector('#privacy-consent-error');
+
+  overlay.querySelector('#privacy-consent-read').addEventListener('click', () => {
+    const modal = document.getElementById('privacy-modal');
+    if (modal) modal.style.display = 'flex';
+  });
+  chk.addEventListener('change', () => { accept.disabled = !chk.checked; });
+
+  accept.addEventListener('click', async () => {
+    accept.disabled = true;
+    errBox.hidden = true;
+    const acceptedAt = new Date().toISOString();
+    try {
+      const { data, error } = await sb.from('profiles')
+        .upsert({ id: MoriyaAuth.user.id, email: MoriyaAuth.user.email, privacy_accepted_at: acceptedAt })
+        .select().maybeSingle();
+      if (error) throw error;
+      MoriyaAuth.profile = data || { ...(MoriyaAuth.profile || {}), privacy_accepted_at: acceptedAt };
+    } catch (e) {
+      console.warn('privacy consent save failed:', e.message);
+      // The column isn't in the database yet (schema.sql not run): let her in
+      // for now rather than lock every client out; she'll be asked next login.
+      if (e.code === 'PGRST204' || e.code === '42703') {
+        MoriyaAuth.profile = { ...(MoriyaAuth.profile || {}), privacy_accepted_at: acceptedAt };
+        overlay.remove();
+        privacyConsentOpen = false;
+        return;
+      }
+      errBox.hidden = false;
+      accept.disabled = !chk.checked;
+      return;
+    }
+    overlay.remove();
+    privacyConsentOpen = false;
+  });
+
+  overlay.querySelector('#privacy-consent-decline').addEventListener('click', () => {
+    MoriyaAuth.signOut();
+  });
+}
+
 async function initAuth() {
   try {
     const { data: { session } } = await sb.auth.getSession();
@@ -227,11 +310,13 @@ async function initAuth() {
   restoreResumeHash();
   MoriyaAuth.ready = true;
   renderAuthUI();
+  maybeShowPrivacyConsent();
 
   sb.auth.onAuthStateChange(async (_event, session) => {
     MoriyaAuth.user = (session && session.user) || null;
     await MoriyaAuth.loadProfile();
     renderAuthUI();
+    maybeShowPrivacyConsent();
   });
 }
 initAuth();

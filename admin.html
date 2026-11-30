@@ -6,8 +6,9 @@
   <!-- Reports any JavaScript error a visitor hits to Sentry, which emails Eliran
        about each new issue, so a broken booking flow is found before a client has
        to call about it. Errors only: no session replay, no tracing, and no
-       personal data (IPs, names, phone numbers) is sent. Loaded first in <head>
-       so it catches errors from every script that follows. -->
+       names or phone numbers are sent; IP storage must stay off in the Sentry
+       project's Security & Privacy settings, as the privacy policy promises.
+       Loaded first in <head> so it catches errors from every script that follows. -->
   <script src="https://js-de.sentry-cdn.com/d27a771046dea6685a4e8f8bd41010f5.min.js" crossorigin="anonymous"></script>
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>ניהול · Moriya Nails</title>

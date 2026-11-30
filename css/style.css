@@ -3325,3 +3325,72 @@ a, button, label, .nav-link, .time-slot, .cal-day, .qty-btn,
   transition-duration: 0.001s !important;
   scroll-behavior: auto !important;
 }
+
+/* ── Privacy policy: notice in the booking form, footer link, modal headings ── */
+.privacy-notice {
+  margin: 12px 0 0;
+  text-align: center;
+  font-size: 0.78rem;
+  line-height: 1.6;
+  color: var(--gray-400);
+}
+.privacy-notice .policy-link { font-size: inherit; }
+.contact-copy-link {
+  background: none;
+  border: none;
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.contact-copy-link:hover { color: var(--white); }
+.privacy-body h4 {
+  margin: 18px 0 6px;
+  font-size: 0.98rem;
+  color: var(--gray-800, #2d2d2d);
+}
+
+/* ── Privacy consent on first login (js/auth.js) ──
+   The full policy opens on top of the consent window, so it sits a layer higher. */
+#privacy-modal { z-index: 2100; }
+.privacy-consent-card { max-width: 440px; text-align: center; }
+.privacy-consent-text {
+  line-height: 1.8;
+  color: var(--gray-700);
+  font-size: 0.95rem;
+  margin-bottom: 18px;
+}
+.privacy-consent-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  text-align: right;
+  background: var(--pink-50);
+  border-radius: var(--radius-sm);
+  padding: 12px 14px;
+  margin-bottom: 16px;
+  font-size: 0.9rem;
+  color: var(--gray-700);
+  cursor: pointer;
+}
+.privacy-consent-check input {
+  width: 18px;
+  height: 18px;
+  margin-top: 2px;
+  flex-shrink: 0;
+  accent-color: var(--pink-500);
+}
+.privacy-consent-card .btn-next:disabled { opacity: 0.5; cursor: not-allowed; }
+.privacy-consent-error { color: #e53e3e; font-size: 0.85rem; margin-bottom: 10px; }
+.privacy-consent-decline {
+  display: block;
+  margin: 12px auto 0;
+  background: none;
+  border: none;
+  font: inherit;
+  font-size: 0.85rem;
+  color: var(--gray-400);
+  text-decoration: underline;
+  cursor: pointer;
+}

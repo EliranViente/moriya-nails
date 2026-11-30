@@ -36,12 +36,16 @@ create table if not exists public.profiles (
   -- Gel polish on the toes is offered to selected clients only. The admin grants
   -- and revokes it per client from the dashboard; clients without the flag never
   -- see the treatment. Enforced by guard_feet_gel_allowed() below.
-  feet_gel_allowed boolean not null default false
+  feet_gel_allowed boolean not null default false,
+  -- When the client approved the site's privacy policy. Asked once, on the first
+  -- login after it was introduced (js/auth.js – privacy consent); null = not yet.
+  privacy_accepted_at timestamptz
 );
 -- Add the columns on databases created before they existed.
 alter table public.profiles add column if not exists last_login       timestamptz;
 alter table public.profiles add column if not exists last_appointment timestamptz;
 alter table public.profiles add column if not exists feet_gel_allowed boolean not null default false;
+alter table public.profiles add column if not exists privacy_accepted_at timestamptz;
 
 -- Only an admin may grant or revoke the feet gel-polish flag. RLS alone can't
 -- express this: clients need to update their own profile (name/phone on every
