@@ -2829,13 +2829,9 @@ function applySavedPolicyConsent() {
   const chk = document.getElementById('chk-policy');
   if (chk) { chk.disabled = false; chk.checked = true; }
   document.getElementById('policy-consent')?.classList.remove('error');
+  // Already approved: nothing to explain, so the line under the box goes away.
   const hint = document.getElementById('policy-hint');
-  if (hint) {
-    const d = new Date(MoriyaAuth.profile.policy_accepted_at);
-    const when = d.toLocaleDateString('he-IL') + ' ' +
-                 d.toLocaleTimeString('he-IL', { hour: '2-digit', minute: '2-digit' });
-    hint.textContent = `אישרת את נהלי הטיפול ב-${when} ✓`;
-  }
+  if (hint) hint.hidden = true;
 }
 
 function openPolicyModal() {
@@ -2868,7 +2864,7 @@ document.getElementById('policy-agree')?.addEventListener('click', () => {
   closePolicyModal();
 });
 // ═══════════════════════════════════════════════════════════════════════════════
-//  PRIVACY POLICY – opened from the footer and from the booking form's notice
+//  PRIVACY POLICY – opened from the footer link and the first-login consent window
 // ═══════════════════════════════════════════════════════════════════════════════
 function openPrivacyModal() {
   const modal = document.getElementById('privacy-modal');
@@ -2897,6 +2893,7 @@ document.getElementById('chk-policy')?.addEventListener('change', (e) => {
     consent?.classList.remove('error');
     if (hint) hint.textContent = 'אישרת את נהלי הטיפול ✓';
   } else if (hint) {
+    hint.hidden = false;   // hidden when the approval came from her profile
     hint.textContent = 'סמני את התיבה כדי לאשר את הנהלים';
   }
 });
