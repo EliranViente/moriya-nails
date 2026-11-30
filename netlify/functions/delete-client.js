@@ -10,7 +10,9 @@
  */
 const { deleteClient } = require('../../shared/delete-client');
 
-exports.handler = async (event) => {
+const { withSentry } = require('../../shared/sentry');
+
+const handler = async (event) => {
   const headers = { 'Content-Type': 'application/json' };
 
   if (event.httpMethod !== 'POST') {
@@ -30,3 +32,6 @@ exports.handler = async (event) => {
   });
   return { statusCode: status, headers, body: JSON.stringify(payload) };
 };
+
+// Reports throws and 5xx answers to Sentry (see shared/sentry.js).
+exports.handler = withSentry('delete-client', handler);

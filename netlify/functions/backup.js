@@ -116,7 +116,9 @@ async function sendEmail(dateStr, attachmentBase64, filename, tableCounts) {
   else console.log('backup: email sent');
 }
 
-exports.handler = async () => {
+const { withSentry } = require('../../shared/sentry');
+
+const handler = async () => {
   try {
     if (!SB_KEY) { console.error('backup: SUPABASE_SERVICE_ROLE_KEY not set'); return { statusCode: 200, body: 'not configured' }; }
 
@@ -148,3 +150,6 @@ exports.handler = async () => {
     return { statusCode: 500, body: 'backup error' };
   }
 };
+
+// Reports throws and 5xx answers to Sentry (see shared/sentry.js).
+exports.handler = withSentry('backup', handler);

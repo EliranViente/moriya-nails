@@ -202,7 +202,9 @@ async function userOwnsEvent(userId, eventId) {
   } catch { return false; }
 }
 
-exports.handler = async (event) => {
+const { withSentry } = require('../../shared/sentry');
+
+const handler = async (event) => {
   const headers = { 'Content-Type': 'application/json' };
 
   if (event.httpMethod !== 'POST') {
@@ -385,3 +387,6 @@ exports.handler = async (event) => {
     return { statusCode: 500, headers, body: JSON.stringify({ error: 'calendar_sync_failed', detail: err.message }) };
   }
 };
+
+// Reports throws and 5xx answers to Sentry (see shared/sentry.js).
+exports.handler = withSentry('manage-booking', handler);
