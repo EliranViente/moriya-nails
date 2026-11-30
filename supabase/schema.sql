@@ -287,6 +287,109 @@ from (
 where p.id = sub.user_id;
 
 -- ============================================================
+--  CLIENT APPOINTMENT GUARD – what a client may do to her own rows.
+--  RLS lets a client insert and update her own appointments (the booking and
+--  "התורים שלי" pages write straight from the browser), but RLS can't say which
+--  columns or values. Without this, a client with some technical know-how could
+--  mark a visit 'done', book inside 48h without approval, or move a booking
+--  that's already locked. Moriya (is_admin) and the server's own service-role
+--  calls (no logged-in user) are never limited.
+--  A 10-minute grace on the 48h line keeps a client who opened the page just
+--  before it from being refused.
+-- ============================================================
+create or replace function public.guard_client_appointment()
+returns trigger
+language plpgsql
+as $$
+declare
+  lock_edge timestamptz := now() + interval '48 hours' - interval '10 minutes';
+  new_start timestamptz := (new.date + new.start_time) at time zone 'Asia/Jerusalem';
+  old_start timestamptz;
+begin
+  if public.is_admin() or auth.uid() is null then
+    return new;
+  end if;
+
+  if tg_op = 'INSERT' then
+    if new.status not in ('booked', 'pending_urgent_approval') then
+      raise exception 'appointment status % not allowed', new.status using errcode = '42501';
+    end if;
+    if new_start <= now() then
+      raise exception 'appointment must be in the future' using errcode = '42501';
+    end if;
+    -- Inside 48h it always waits for Moriya, whatever the page sent.
+    if new.status = 'booked' and new_start < lock_edge then
+      new.status := 'pending_urgent_approval';
+    end if;
+    return new;
+  end if;
+
+  -- UPDATE
+  old_start := (old.date + old.start_time) at time zone 'Asia/Jerusalem';
+  if new.user_id is distinct from old.user_id then
+    raise exception 'appointment owner cannot change' using errcode = '42501';
+  end if;
+
+  -- Undoing her own cancel a moment later: the page does this when the
+  -- calendar event couldn't be removed, so the two stay in agreement.
+  if old.status = 'cancelled' then
+    if new.status in ('booked', 'pending_approval')
+       and old.cancelled_at > now() - interval '5 minutes'
+       and (new.date, new.start_time, new.duration_min, new.total_price, new.services, new.google_event_id)
+           is not distinct from
+           (old.date, old.start_time, old.duration_min, old.total_price, old.services, old.google_event_id) then
+      return new;
+    end if;
+    raise exception 'cancelled appointment cannot change' using errcode = '42501';
+  end if;
+
+  if old.status not in ('booked', 'pending_approval', 'pending_urgent_approval') then
+    raise exception 'appointment can no longer be changed' using errcode = '42501';
+  end if;
+
+  -- Cancelling: only the status changes, and only outside 48h — except a
+  -- request still awaiting Moriya, which she may always withdraw.
+  if new.status = 'cancelled' then
+    if (new.date, new.start_time, new.duration_min, new.total_price, new.services, new.google_event_id)
+       is distinct from
+       (old.date, old.start_time, old.duration_min, old.total_price, old.services, old.google_event_id) then
+      raise exception 'cancel may only change the status' using errcode = '42501';
+    end if;
+    if old.status <> 'pending_urgent_approval' and old_start < lock_edge then
+      raise exception 'too late to cancel' using errcode = '42501';
+    end if;
+    return new;
+  end if;
+
+  -- Rescheduling / changing treatments.
+  if old.status = 'pending_urgent_approval'
+     or new.status not in ('booked', 'pending_approval') then
+    raise exception 'appointment status change not allowed' using errcode = '42501';
+  end if;
+  if new.google_event_id is distinct from old.google_event_id then
+    raise exception 'calendar link cannot change' using errcode = '42501';
+  end if;
+  if old_start < lock_edge then
+    raise exception 'too late to change' using errcode = '42501';
+  end if;
+  if new_start < lock_edge then
+    raise exception 'new time is less than 48 hours away' using errcode = '42501';
+  end if;
+  -- An addition still awaiting approval stays awaiting it, even if a later
+  -- small edit on its own wouldn't need approval.
+  if old.status = 'pending_approval' then
+    new.status := 'pending_approval';
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists trg_appointments_guard_client on public.appointments;
+create trigger trg_appointments_guard_client
+  before insert or update on public.appointments
+  for each row execute function public.guard_client_appointment();
+
+-- ============================================================
 --  4) WAITLIST – Phase 1: a client registers interest in a fully-booked
 --     Friday. When that date changes (a cancellation, a reschedule, or Moriya
 --     editing its hours), netlify/functions/waitlist-notify.js emails the admin
@@ -470,7 +573,7 @@ create policy "reviews_insert_own" on public.reviews
       select 1 from public.appointments a
       where a.user_id = auth.uid()
         and a.status not in ('cancelled', 'rejected', 'no_show', 'pending_urgent_approval')
-        and (a.date + a.start_time) < now()
+        and ((a.date + a.start_time) at time zone 'Asia/Jerusalem') < now()
     )
   );
 

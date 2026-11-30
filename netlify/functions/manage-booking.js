@@ -14,9 +14,9 @@
  * through row-level security).
  */
 const { google } = require('googleapis');
-const { serviceTitle, serviceDetailLines } = require('../../shared/calendar-text');
+const { serviceTitle, serviceDetailLines, escHtml } = require('../../shared/calendar-text');
 const { getUserFromToken, isAdminUser } = require('../../shared/admin-auth');
-const { toLocal, findConflict } = require('../../shared/busy-range');
+const { toLocal, findConflict, israelToEpochMs } = require('../../shared/busy-range');
 
 const CALENDAR_ID = process.env.CALENDAR_ID || '4rsiafj15ii8ae2p0m5i9e9be4@group.calendar.google.com';
 const TZ          = 'Asia/Jerusalem';
@@ -29,7 +29,9 @@ const TZ          = 'Asia/Jerusalem';
 function buildEventFields({ clientName, clientPhone, services, duration, totalPrice, notes, pendingApproval, addedMinutes }) {
   const lines = [];
   if (pendingApproval) {
-    lines.push(`⚠️ ממתין לאישורך — הלקוחה הוסיפה ${addedMinutes} דקות לתור (מעל רבע שעה).`);
+    lines.push(Number(addedMinutes) > 15
+      ? `⚠️ ממתין לאישורך — הלקוחה הוסיפה ${addedMinutes} דקות לתור (מעל רבע שעה).`
+      : '⚠️ ממתין לאישורך — שינוי קודם של הלקוחה בתור הזה עדיין לא אושר.');
     lines.push('לאישור: הסירי את הסימון "⚠️ ממתין לאישור" מכותרת האירוע.');
     lines.push('');
   }
@@ -71,15 +73,15 @@ async function sendApprovalEmail({ clientName, clientPhone, services, date, time
         ⚠️ עדכון תור ממתין לאישורך
       </div>
       <div style="padding:22px;color:#333;font-size:15px;line-height:1.7">
-        <p>היי מוריה,<br>לקוחה עדכנה תור והוסיפה <b>${addedMinutes} דקות</b> (מעל רבע שעה), ולכן העדכון ממתין לאישורך.</p>
+        <p>היי מוריה,<br>לקוחה עדכנה תור והוסיפה <b>${escHtml(addedMinutes)} דקות</b> (מעל רבע שעה), ולכן העדכון ממתין לאישורך.</p>
         <table style="width:100%;border-collapse:collapse;margin:14px 0">
-          <tr><td style="padding:6px 0;color:#999">לקוחה</td><td style="padding:6px 0"><b>${clientName || '—'}</b></td></tr>
-          <tr><td style="padding:6px 0;color:#999">טלפון</td><td style="padding:6px 0">${clientPhone || '—'}</td></tr>
-          <tr><td style="padding:6px 0;color:#999">תאריך ושעה</td><td style="padding:6px 0">${date} · ${time}</td></tr>
-          <tr><td style="padding:6px 0;color:#999">טיפולים</td><td style="padding:6px 0">${serviceNames || '—'}</td></tr>
-          <tr><td style="padding:6px 0;color:#999">משך חדש</td><td style="padding:6px 0">${duration} דקות</td></tr>
-          <tr><td style="padding:6px 0;color:#999">מחיר</td><td style="padding:6px 0">${totalPrice} ₪</td></tr>
-          ${notes ? `<tr><td style="padding:6px 0;color:#999">הערות</td><td style="padding:6px 0">${notes}</td></tr>` : ''}
+          <tr><td style="padding:6px 0;color:#999">לקוחה</td><td style="padding:6px 0"><b>${escHtml(clientName || '—')}</b></td></tr>
+          <tr><td style="padding:6px 0;color:#999">טלפון</td><td style="padding:6px 0">${escHtml(clientPhone || '—')}</td></tr>
+          <tr><td style="padding:6px 0;color:#999">תאריך ושעה</td><td style="padding:6px 0">${escHtml(date)} · ${escHtml(time)}</td></tr>
+          <tr><td style="padding:6px 0;color:#999">טיפולים</td><td style="padding:6px 0">${escHtml(serviceNames || '—')}</td></tr>
+          <tr><td style="padding:6px 0;color:#999">משך חדש</td><td style="padding:6px 0">${escHtml(duration)} דקות</td></tr>
+          <tr><td style="padding:6px 0;color:#999">מחיר</td><td style="padding:6px 0">${escHtml(totalPrice)} ₪</td></tr>
+          ${notes ? `<tr><td style="padding:6px 0;color:#999">הערות</td><td style="padding:6px 0">${escHtml(notes)}</td></tr>` : ''}
         </table>
         <p style="margin:18px 0 6px">לאישור: פתחי את היומן והסירי את הסימון <b>"⚠️ ממתין לאישור"</b> מכותרת האירוע.</p>
         <a href="${calLink}" style="display:inline-block;margin-top:10px;background:#e78aa8;color:#fff;
@@ -135,13 +137,13 @@ async function sendUrgentApprovalEmail({ clientName, clientPhone, services, date
       <div style="padding:22px;color:#333;font-size:15px;line-height:1.7">
         <p>היי מוריה,<br>לקוחה ביקשה תור בפחות מ-48 שעות מראש, ולכן הוא לא נכנס אוטומטית ליומן וממתין לאישורך.</p>
         <table style="width:100%;border-collapse:collapse;margin:14px 0">
-          <tr><td style="padding:6px 0;color:#999">לקוחה</td><td style="padding:6px 0"><b>${clientName || '—'}</b></td></tr>
-          <tr><td style="padding:6px 0;color:#999">טלפון</td><td style="padding:6px 0">${clientPhone || '—'}</td></tr>
-          <tr><td style="padding:6px 0;color:#999">תאריך ושעה</td><td style="padding:6px 0">${date} · ${time}</td></tr>
-          <tr><td style="padding:6px 0;color:#999">טיפולים</td><td style="padding:6px 0">${serviceNames || '—'}</td></tr>
-          <tr><td style="padding:6px 0;color:#999">משך</td><td style="padding:6px 0">${duration} דקות</td></tr>
-          <tr><td style="padding:6px 0;color:#999">מחיר</td><td style="padding:6px 0">${totalPrice} ₪</td></tr>
-          ${notes ? `<tr><td style="padding:6px 0;color:#999">הערות</td><td style="padding:6px 0">${notes}</td></tr>` : ''}
+          <tr><td style="padding:6px 0;color:#999">לקוחה</td><td style="padding:6px 0"><b>${escHtml(clientName || '—')}</b></td></tr>
+          <tr><td style="padding:6px 0;color:#999">טלפון</td><td style="padding:6px 0">${escHtml(clientPhone || '—')}</td></tr>
+          <tr><td style="padding:6px 0;color:#999">תאריך ושעה</td><td style="padding:6px 0">${escHtml(date)} · ${escHtml(time)}</td></tr>
+          <tr><td style="padding:6px 0;color:#999">טיפולים</td><td style="padding:6px 0">${escHtml(serviceNames || '—')}</td></tr>
+          <tr><td style="padding:6px 0;color:#999">משך</td><td style="padding:6px 0">${escHtml(duration)} דקות</td></tr>
+          <tr><td style="padding:6px 0;color:#999">מחיר</td><td style="padding:6px 0">${escHtml(totalPrice)} ₪</td></tr>
+          ${notes ? `<tr><td style="padding:6px 0;color:#999">הערות</td><td style="padding:6px 0">${escHtml(notes)}</td></tr>` : ''}
         </table>
         <p style="margin:18px 0 6px">אשרי או דחי את הבקשה מלוח הבקרה:</p>
         <a href="${adminLink}" style="display:inline-block;margin-top:10px;background:#e78aa8;color:#fff;
@@ -220,7 +222,7 @@ const handler = async (event) => {
 
   const { action, eventId, accessToken, date, time, duration,
           services, totalPrice, clientName, clientPhone, notes,
-          pendingApproval, addedMinutes } = body;
+          pendingApproval, addedMinutes, notifyApproval } = body;
   if (!action) {
     return { statusCode: 400, headers, body: JSON.stringify({ error: 'Missing action' }) };
   }
@@ -228,6 +230,11 @@ const handler = async (event) => {
   // No eventId yet — the whole point is that this appointment isn't on the
   // calendar. Best-effort, like every other email send in this file.
   if (action === 'notify-urgent') {
+    // Only a logged-in client may trigger this email, so the endpoint can't be
+    // used by anyone on the internet to flood Moriya's inbox.
+    if (sbReady && !(await getUserFromToken(SB_ENV, accessToken))) {
+      return { statusCode: 401, headers, body: JSON.stringify({ error: 'login_required' }) };
+    }
     await sendUrgentApprovalEmail({ clientName, clientPhone, services, date, time, duration, totalPrice, notes });
     return { statusCode: 200, headers, body: JSON.stringify({ success: true }) };
   }
@@ -294,6 +301,28 @@ const handler = async (event) => {
   try {
     const auth     = getAuth();
     const calendar = google.calendar({ version: 'v3', auth });
+
+    // Changes inside 48h of the appointment are Moriya's to make (the page hides
+    // the buttons; this makes it a rule rather than a hidden button). A small
+    // grace keeps a client who opened the page just before the line from failing.
+    const LOCK_MS = 48 * 60 * 60 * 1000 - 10 * 60 * 1000;
+    const tooLate = startMs => Number.isFinite(startMs) && startMs - Date.now() < LOCK_MS;
+    if (!callerIsAdmin && (action === 'cancel' || action === 'update')) {
+      let curStartMs = NaN;
+      try {
+        const cur = await calendar.events.get({ calendarId: CALENDAR_ID, eventId });
+        curStartMs = Date.parse(cur.data.start && cur.data.start.dateTime);
+      } catch (err) {
+        const code = err.code || (err.response && err.response.status);
+        if (code !== 404 && code !== 410) throw err;   // already gone: cancel below treats it as done
+      }
+      if (tooLate(curStartMs)) {
+        return { statusCode: 403, headers, body: JSON.stringify({ error: 'too_late_to_change' }) };
+      }
+      if (action === 'update' && date && time && tooLate(israelToEpochMs(date, time))) {
+        return { statusCode: 403, headers, body: JSON.stringify({ error: 'new_time_too_soon' }) };
+      }
+    }
 
     if (action === 'cancel') {
       try {
@@ -371,7 +400,9 @@ const handler = async (event) => {
       await calendar.events.patch({ calendarId: CALENDAR_ID, eventId, requestBody: patchBody });
 
       // Notify Moriya by email when the update needs her approval (best-effort).
-      if (pendingApproval) {
+      // A further small edit to one already awaiting her keeps the marker but
+      // doesn't email again (notifyApproval false); older pages omit the field.
+      if (pendingApproval && notifyApproval !== false) {
         await sendApprovalEmail({
           clientName, clientPhone, services, date, time,
           duration: dur, addedMinutes: Number(addedMinutes) || 0, totalPrice, notes

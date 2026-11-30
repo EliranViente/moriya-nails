@@ -317,6 +317,8 @@ function recalculate() {
     const cb = row.querySelector('.base-check, .feet-check');
     row.classList.toggle('unchecked', !(cb && cb.checked));
   });
+  const noneHint = document.getElementById('base-none-hint');
+  if (noneHint) noneHint.hidden = baseChecked;
 
   // Hide/show addon rows that only apply with the base manicure. Every add-on
   // query below is scoped to step 1, so the feet page can never be swept up by
@@ -1746,13 +1748,20 @@ document.getElementById('booking-form')?.addEventListener('submit', async e => {
   // the same urgency verdict — the few minutes between them never crosses the
   // 48h line on its own.
   const requestedStart = new Date(`${state.selectedDate}T${state.selectedTime}`);
-  const isUrgent = (requestedStart.getTime() - Date.now()) < 48 * 60 * 60 * 1000;
+  // Moriya and the other admins book any time straight onto the calendar — the
+  // server and database rules let an admin through, so the page does too.
+  let isUrgent = !MoriyaAuth.isAdmin() &&
+                 (requestedStart.getTime() - Date.now()) < 48 * 60 * 60 * 1000;
 
   // 1) Create the Google Calendar event(s) now (existing backend) — one call
   //    per leg, skipped entirely for an urgent request, whose event(s) are
   //    created only once approved.
+  // The server only books for a logged-in client, so the session goes along.
+  const bookingToken = isUrgent ? null : await getAccessToken().catch(() => null);
   const googleEventIds = [];
-  let slotTaken = false;
+  let slotTaken     = false;
+  let needsApproval = false; // the server judged it <48h away (its clock is the one that counts)
+  let calendarFailed = false; // any other failure: no event, so nothing may be saved as booked
   for (const leg of legs) {
     let eventId = null;
     if (!isUrgent) {
@@ -1769,7 +1778,8 @@ document.getElementById('booking-form')?.addEventListener('submit', async e => {
             notes,
             services:    leg.services,
             totalPrice:  leg.totalPrice,
-            userId:      MoriyaAuth.user.id
+            userId:      MoriyaAuth.user.id,
+            accessToken: bookingToken
           })
         });
         // Someone else took this time after her slots were loaded — the server
@@ -1778,12 +1788,41 @@ document.getElementById('booking-form')?.addEventListener('submit', async e => {
         if (res.ok) {
           const data = await res.json().catch(() => ({}));
           eventId = data.eventId || null;
+          if (!eventId) { calendarFailed = true; break; }
+        } else {
+          const data = await res.json().catch(() => ({}));
+          if (res.status === 403 && data.error === 'too_soon_needs_approval') needsApproval = true;
+          else calendarFailed = true;
+          break;
         }
       } catch (err) {
-        console.warn('Calendar booking failed (demo mode?):', err.message);
+        console.warn('Calendar booking failed:', err.message);
+        calendarFailed = true;
+        break;
       }
     }
     googleEventIds.push(eventId);
+  }
+
+  // The server's 48h line wins when it and the browser disagree (a slot right
+  // on the edge, or a phone whose clock is off): take back any leg already
+  // placed and send the whole booking to Moriya for approval instead.
+  if (needsApproval) {
+    await Promise.all(googleEventIds.map(rollbackCalendarEvent));
+    googleEventIds.length = 0;
+    legs.forEach(() => googleEventIds.push(null));
+    isUrgent = true;
+  }
+
+  // Any other failure means Moriya's calendar never got the appointment. Saving
+  // it as booked anyway would leave the slot open to the next client (a double
+  // booking) with no event and no email for Moriya — so stop and say so.
+  if (calendarFailed) {
+    await Promise.all(googleEventIds.map(rollbackCalendarEvent));
+    btn.disabled    = false;
+    btn.textContent = 'אשרי הזמנה ✓';
+    showStep('error');
+    return;
   }
 
   // Nothing is saved for a taken time: undo any leg already put on the
@@ -1816,7 +1855,7 @@ document.getElementById('booking-form')?.addEventListener('submit', async e => {
     // First booking after approving the treatment policies: remember when she
     // approved, so she's never asked again. Its own write, so a database that
     // doesn't have the column yet can't take the name/phone update down with it.
-    if (!hasSavedPolicyConsent()) {
+    if (!hasSavedPolicyConsent() && !MoriyaAuth.profileUnknown) {
       const acceptedAt = policyAcceptedAt || new Date().toISOString();
       const { error: policyErr } = await MoriyaAuth.sb.from('profiles')
         .update({ policy_accepted_at: acceptedAt }).eq('id', uid);
@@ -1866,6 +1905,7 @@ document.getElementById('booking-form')?.addEventListener('submit', async e => {
   // Each leg gets its own notice, since each is its own pending appointment
   // that Moriya approves or rejects independently in the admin dashboard.
   if (isUrgent) {
+    const notifyToken = await getAccessToken().catch(() => null);
     await Promise.all(legs.map(leg => fetch(`${API_BASE}/api/manage-booking`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -1878,7 +1918,8 @@ document.getElementById('booking-form')?.addEventListener('submit', async e => {
         clientPhone: phone,
         notes,
         services:    leg.services,
-        totalPrice:  leg.totalPrice
+        totalPrice:  leg.totalPrice,
+        accessToken: notifyToken
       })
     }).catch(err => console.warn('Urgent approval notice failed:', err.message))));
   }
@@ -2144,7 +2185,8 @@ function renderApptsList(appts) {
     const dateLabel  = `${D}/${M}/${Y}`;
     const timeLabel  = (a.start_time || '').slice(0, 5);
     const start      = new Date(`${a.date}T${a.start_time}`);
-    const canEdit    = (start.getTime() - Date.now()) > 48 * 60 * 60 * 1000; // up to 2 days before
+    const canEdit    = MoriyaAuth.isAdmin() ||
+                       (start.getTime() - Date.now()) > 48 * 60 * 60 * 1000; // up to 2 days before (admins: always)
     const svc        = (a.services || []).map(s => s.name).join(', ') || "מניקור לק ג'ל";
     // A pending/rejected urgent request has no calendar event, so it never
     // offers the normal edit/cancel actions — those only apply once Moriya
@@ -2185,18 +2227,35 @@ async function cancelAppointment(id, appts) {
   });
   if (!ok) return;
   const appt = (appts || []).find(a => String(a.id) === String(id));
+  // The appointment row and the calendar event must end up agreeing. The row
+  // goes first (it can be put back), then the event; if the event can't be
+  // removed, the row is restored, so the slot never sits blocked by a booking
+  // she sees as cancelled — or free on the calendar while she still has it.
+  let failed = false;
   try {
-    // 1) Remove the matching event from Google Calendar.
+    const { data: updated, error: dbErr } = await MoriyaAuth.sb.from('appointments')
+      .update({ status: 'cancelled' }).eq('id', id).select('id');
+    if (dbErr || !updated || !updated.length) throw new Error(dbErr ? dbErr.message : 'no row updated');
+
     if (appt && appt.google_event_id) {
-      const accessToken = await getAccessToken();
-      await fetch(`${API_BASE}/api/manage-booking`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'cancel', eventId: appt.google_event_id, accessToken })
-      });
+      let calOk = false;
+      try {
+        const accessToken = await getAccessToken();
+        const res = await fetch(`${API_BASE}/api/manage-booking`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'cancel', eventId: appt.google_event_id, accessToken })
+        });
+        calOk = res.ok;
+      } catch (err) { console.warn('calendar cancel failed:', err.message); }
+      if (!calOk) {
+        const { error: revertErr } = await MoriyaAuth.sb.from('appointments')
+          .update({ status: appt.status }).eq('id', id);
+        if (revertErr) console.warn('cancel revert failed:', revertErr.message);
+        throw new Error('calendar cancel failed');
+      }
     }
-    // 2) Mark the appointment cancelled in Supabase.
-    await MoriyaAuth.sb.from('appointments').update({ status: 'cancelled' }).eq('id', id);
+
     // The freed slot should show as available again on the next calendar view.
     if (appt) invalidateBusy(appt.date);
     // Someone may be waiting for this exact date — best-effort, never blocks.
@@ -2204,7 +2263,17 @@ async function cancelAppointment(id, appts) {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ date: appt && appt.date })
     }).catch(() => {});
-  } catch (e) { console.warn('cancel failed:', e.message); }
+  } catch (e) {
+    console.warn('cancel failed:', e.message);
+    failed = true;
+  }
+  if (failed) {
+    await confirmDialog({
+      icon: '😥', title: 'הביטול לא הצליח',
+      message: 'התור עדיין קיים ולא בוטל. אפשר לנסות שוב עוד רגע, או לכתוב למוריה בוואטסאפ.',
+      confirmText: 'הבנתי', cancelText: 'סגירה', tone: 'neutral',
+    });
+  }
   openMyAppointments();
 }
 
@@ -2231,15 +2300,45 @@ async function joinWaitlist(dateStr) {
     }
   } catch (e) { console.warn('waitlist check failed:', e.message); return; }
 
+  // Moriya reaches her by WhatsApp when a slot opens, so a number is a must.
+  // A first-time client has none on file yet (it's saved on the first booking),
+  // so ask for it right here and keep it on her profile for next time.
+  const savedPhone = ((MoriyaAuth.profile && MoriyaAuth.profile.phone) || '').trim();
+  let phone = savedPhone;
+  const intro = `נודיע למוריה שאת מעוניינת בתור ביום שישי ה-${dateLabel}. אם יתפנה תור באותו יום, היא תשלח לך הודעה בוואטסאפ.`;
   const ok = await confirmDialog({
     icon:        '🔔',
     title:       'להצטרף לרשימת ההמתנה?',
-    message:     `נודיע למוריה שאת מעוניינת בתור ביום שישי ה-${dateLabel}. אם יתפנה תור באותו יום, היא תשלח לך הודעה בוואטסאפ.`,
+    ...(savedPhone ? { message: intro } : {
+      html: `<p class="cdlg-msg">${intro}</p>
+             <label class="wl-phone-label" for="wl-phone">מספר טלפון לוואטסאפ</label>
+             <input type="tel" id="wl-phone" class="wl-phone-input" dir="ltr"
+                    inputmode="tel" autocomplete="tel" placeholder="050-0000000" />
+             <p class="wl-phone-error" id="wl-phone-error" hidden>נא להזין מספר טלפון תקין</p>`,
+      beforeConfirm: el => {
+        const input = el.querySelector('#wl-phone');
+        const value = input.value.trim();
+        const digits = value.replace(/\D/g, '').replace(/^972/, '0');
+        const good = /^0\d{8,9}$/.test(digits);
+        el.querySelector('#wl-phone-error').hidden = good;
+        input.classList.toggle('error', !good);
+        if (good) phone = value;
+        else input.focus();
+        return good;
+      },
+    }),
     confirmText: 'כן, הודיעו לי',
     cancelText:  'לא עכשיו',
     tone:        'default',
   });
   if (!ok) return;
+
+  if (phone !== savedPhone) {
+    const { error: profileErr } = await MoriyaAuth.sb.from('profiles')
+      .update({ phone }).eq('id', MoriyaAuth.user.id);
+    if (profileErr) console.warn('waitlist phone save failed:', profileErr.message);
+    else MoriyaAuth.profile = Object.assign({}, MoriyaAuth.profile, { phone });
+  }
 
   // The day was full for *this* treatment, so what she picked is what an
   // opening has to fit — Moriya's list and the email both measure against it.
@@ -2251,7 +2350,7 @@ async function joinWaitlist(dateStr) {
   const { error } = await MoriyaAuth.sb.from('waitlist').insert({
     user_id:      MoriyaAuth.user.id,
     client_name:  MoriyaAuth.displayName(),
-    client_phone: (MoriyaAuth.profile && MoriyaAuth.profile.phone) || '',
+    client_phone: phone,
     date:         dateStr,
     status:       'waiting',
     duration_min: state.totalTime || null,
@@ -2267,6 +2366,11 @@ async function joinWaitlist(dateStr) {
       });
     } else {
       console.warn('waitlist signup failed:', error.message);
+      await confirmDialog({
+        icon: '😥', title: 'ההרשמה לא הצליחה',
+        message: 'לא הצלחנו לרשום אותך לרשימת ההמתנה. אפשר לנסות שוב עוד רגע, או לכתוב למוריה בוואטסאפ.',
+        confirmText: 'הבנתי', cancelText: 'סגירה', tone: 'default',
+      });
     }
     return;
   }
@@ -2568,61 +2672,121 @@ async function updateAppointment() {
   // and the appointment is flagged pending_approval in Supabase.
   const prevDuration   = editingAppointment.duration_min || 0;
   const addedMinutes   = newDuration - prevDuration;
-  const needsApproval  = addedMinutes > 15;
+  // An earlier addition still awaiting Moriya stays awaiting her: a second,
+  // small edit must not quietly turn it into a confirmed booking. Only a new
+  // addition over 15 minutes sends her another email.
+  const stillPending   = editingAppointment.status === 'pending_approval';
+  // An admin's own change needs nobody's approval.
+  const isAdminEdit    = MoriyaAuth.isAdmin();
+  const needsApproval  = !isAdminEdit && (addedMinutes > 15 || stillPending);
 
-  try {
-    // 1) Move the matching event on Google Calendar (and add the approval flag).
-    if (editingAppointment.google_event_id) {
-      const accessToken = await getAccessToken();
-      const res = await fetch(`${API_BASE}/api/manage-booking`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          action:   'update',
-          eventId:  editingAppointment.google_event_id,
-          date:     state.selectedDate,
-          time:     state.selectedTime,
-          duration: newDuration,
-          // Always resend the treatment list so the event title/description stay
-          // in sync whether the client added or removed an extra.
-          services:    mergedServices,
-          totalPrice:  newPrice,
-          clientName:  editingAppointment.client_name,
-          clientPhone: editingAppointment.client_phone,
-          notes:       editingAppointment.notes || '',
-          // Approval request (only when the addition exceeds 15 minutes).
-          pendingApproval: needsApproval,
-          addedMinutes,
-          accessToken
-        })
+  // A new time inside 48h is Moriya's to arrange (the server and database
+  // refuse it too); say so before anything is touched.
+  const newStartMs = new Date(`${state.selectedDate}T${state.selectedTime}`).getTime();
+  if (!isAdminEdit && newStartMs - Date.now() < 48 * 60 * 60 * 1000) {
+    if (btn) { btn.disabled = false; btn.textContent = 'עדכני תור ✓'; }
+    await confirmDialog({
+      icon: '🕐', title: 'המועד קרוב מדי',
+      message: 'אפשר להעביר תור רק למועד שבעוד יותר מ-48 שעות. למועד קרוב יותר כתבי למוריה בוואטסאפ 💗',
+      confirmText: 'הבנתי', cancelText: 'סגירה', tone: 'default',
+    });
+    return;
+  }
+
+  // Same rule as cancelling: the calendar and the appointment row must agree,
+  // and she only sees "updated" when both really were.
+  const showUpdateFailed = async () => {
+    if (btn) { btn.disabled = false; btn.textContent = 'עדכני תור ✓'; }
+    await confirmDialog({
+      icon: '😥', title: 'העדכון לא נשמר',
+      message: 'התור נשאר במועד הקודם שלו. אפשר לנסות שוב עוד רגע, או לכתוב למוריה בוואטסאפ.',
+      confirmText: 'הבנתי', cancelText: 'סגירה', tone: 'neutral',
+    });
+  };
+  const calendarUpdate = async (fields) => {
+    const accessToken = await getAccessToken();
+    return fetch(`${API_BASE}/api/manage-booking`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action:      'update',
+        eventId:     editingAppointment.google_event_id,
+        clientName:  editingAppointment.client_name,
+        clientPhone: editingAppointment.client_phone,
+        notes:       editingAppointment.notes || '',
+        accessToken,
+        ...fields
+      })
+    });
+  };
+
+  // 1) Move the matching event on Google Calendar (and add the approval flag).
+  if (editingAppointment.google_event_id) {
+    let res = null;
+    try {
+      res = await calendarUpdate({
+        date:     state.selectedDate,
+        time:     state.selectedTime,
+        duration: newDuration,
+        // Always resend the treatment list so the event title/description stay
+        // in sync whether the client added or removed an extra.
+        services:    mergedServices,
+        totalPrice:  newPrice,
+        // Approval request (only when the addition exceeds 15 minutes).
+        pendingApproval: needsApproval,
+        addedMinutes,
+        notifyApproval: needsApproval && addedMinutes > 15
       });
-      // The new time was taken after her slots were loaded. Nothing moved on
-      // the calendar, so leave the database alone too and let her pick again.
-      if (res.status === 409) {
-        if (btn) { btn.textContent = 'עדכני תור ✓'; }
-        await handleSlotTaken();
-        return;
-      }
+    } catch (e) { console.warn('calendar update failed:', e.message); }
+    // The new time was taken after her slots were loaded. Nothing moved on
+    // the calendar, so leave the database alone too and let her pick again.
+    if (res && res.status === 409) {
+      if (btn) { btn.textContent = 'עדכני תור ✓'; }
+      await handleSlotTaken();
+      return;
     }
-    // 2) Persist the new time, treatment list, duration and price in Supabase,
-    //    flagging the appointment as pending approval when required.
-    await MoriyaAuth.sb.from('appointments').update({
-      date:         state.selectedDate,
-      start_time:   state.selectedTime,
-      duration_min: newDuration,
-      total_price:  newPrice,
-      services:     mergedServices,
-      status:       needsApproval ? 'pending_approval' : 'booked'
-    }).eq('id', editingAppointment.id);
-    // Both the old date (now freed) and the new one (now taken) need a fresh read.
-    invalidateBusy(editingAppointment.date);
-    invalidateBusy(state.selectedDate);
-    // The old date may have opened a slot someone's waiting for — best-effort.
-    fetch(`${API_BASE}/api/waitlist-notify`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ date: editingAppointment.date })
-    }).catch(() => {});
-  } catch (e) { console.warn('update failed:', e.message); }
+    if (!res || !res.ok) { await showUpdateFailed(); return; }
+  }
+
+  // 2) Persist the new time, treatment list, duration and price in Supabase,
+  //    flagging the appointment as pending approval when required.
+  const { data: updated, error: dbErr } = await MoriyaAuth.sb.from('appointments').update({
+    date:         state.selectedDate,
+    start_time:   state.selectedTime,
+    duration_min: newDuration,
+    total_price:  newPrice,
+    services:     mergedServices,
+    status:       needsApproval ? 'pending_approval' : 'booked'
+  }).eq('id', editingAppointment.id).select('id');
+  if (dbErr || !updated || !updated.length) {
+    console.warn('update failed:', dbErr ? dbErr.message : 'no row updated');
+    // The calendar already moved — put it back where the row still says it is.
+    if (editingAppointment.google_event_id) {
+      try {
+        await calendarUpdate({
+          date:       editingAppointment.date,
+          time:       String(editingAppointment.start_time).slice(0, 5),
+          duration:   editingAppointment.duration_min,
+          services:   editingAppointment.services,
+          totalPrice: editingAppointment.total_price,
+          // Back to exactly how it was — still marked if it was awaiting
+          // approval, and no email about a change that never happened.
+          pendingApproval: editingAppointment.status === 'pending_approval',
+          notifyApproval:  false
+        });
+      } catch (e) { console.warn('calendar revert failed:', e.message); }
+    }
+    await showUpdateFailed();
+    return;
+  }
+  // Both the old date (now freed) and the new one (now taken) need a fresh read.
+  invalidateBusy(editingAppointment.date);
+  invalidateBusy(state.selectedDate);
+  // The old date may have opened a slot someone's waiting for — best-effort.
+  fetch(`${API_BASE}/api/waitlist-notify`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ date: editingAppointment.date })
+  }).catch(() => {});
 
   const svc = mergedServices.map(s => s.name);
   const treatments = svc.length ? svc : ["מניקור לק ג'ל"];

@@ -104,14 +104,26 @@ const MoriyaAuth = {
     else        window.location.href = 'index.html';
   },
 
+  // True while the last profile read failed, so `profile` can't be trusted to
+  // mean "she has no profile". A dropped connection (common when an iPhone
+  // returns to a tab left open) must not look like a brand-new client: that
+  // would re-ask privacy consent she already gave, hide her feet gel-polish
+  // permission, and let seedProfileName write her Google name over the saved one.
+  profileUnknown: false,
+
   async loadProfile() {
-    if (!this.user) { this.profile = null; return; }
+    if (!this.user) { this.profile = null; this.profileUnknown = false; return; }
     try {
-      const { data } = await sb.from('profiles').select('*').eq('id', this.user.id).maybeSingle();
+      const { data, error } = await sb.from('profiles').select('*').eq('id', this.user.id).maybeSingle();
+      if (error) throw error;
       this.profile = data || null;
+      this.profileUnknown = false;
     } catch (e) {
       console.warn('loadProfile failed:', e.message);
-      this.profile = null;
+      // Keep what we already had for this same client; otherwise admit we don't know.
+      if (!(this.profile && this.profile.id === this.user.id)) this.profile = null;
+      this.profileUnknown = true;
+      return;
     }
     await this.seedProfileName();
   },
@@ -126,7 +138,7 @@ const MoriyaAuth = {
   // — can still be sitting there nameless, so the row is repaired (or created)
   // here rather than left to fall back to Google's copy forever.
   async seedProfileName() {
-    if (!this.user) return;
+    if (!this.user || this.profileUnknown) return;
     if (((this.profile && this.profile.full_name) || '').trim()) return;
 
     const meta = this.user.user_metadata || {};
@@ -227,6 +239,7 @@ let privacyConsentOpen = false;
 
 function needsPrivacyConsent() {
   return MoriyaAuth.isLoggedIn() && !MoriyaAuth.isAdmin() &&
+         !MoriyaAuth.profileUnknown &&                    // never on a failed read
          !!document.getElementById('privacy-modal') &&   // the public site only
          !(MoriyaAuth.profile && MoriyaAuth.profile.privacy_accepted_at);
 }
@@ -265,6 +278,8 @@ function maybeShowPrivacyConsent() {
     if (modal) modal.style.display = 'flex';
   });
   chk.addEventListener('change', () => { accept.disabled = !chk.checked; });
+  // Move focus into the window so keyboard and screen-reader users land on it.
+  requestAnimationFrame(() => chk.focus({ preventScroll: true }));
 
   accept.addEventListener('click', async () => {
     accept.disabled = true;
@@ -299,6 +314,21 @@ function maybeShowPrivacyConsent() {
   });
 }
 
+// After a failed profile read, try again a few times in the background so the
+// page settles into the real state (consent, permissions) once the connection
+// is back, without her having to reload.
+let profileRetryTimer = null;
+function scheduleProfileRetry(attempt = 1) {
+  clearTimeout(profileRetryTimer);
+  if (!MoriyaAuth.profileUnknown || attempt > 5) return;
+  profileRetryTimer = setTimeout(async () => {
+    await MoriyaAuth.loadProfile();
+    if (MoriyaAuth.profileUnknown) { scheduleProfileRetry(attempt + 1); return; }
+    renderAuthUI();
+    maybeShowPrivacyConsent();
+  }, 4000 * attempt);
+}
+
 async function initAuth() {
   try {
     const { data: { session } } = await sb.auth.getSession();
@@ -311,12 +341,18 @@ async function initAuth() {
   MoriyaAuth.ready = true;
   renderAuthUI();
   maybeShowPrivacyConsent();
+  scheduleProfileRetry();
 
-  sb.auth.onAuthStateChange(async (_event, session) => {
-    MoriyaAuth.user = (session && session.user) || null;
-    await MoriyaAuth.loadProfile();
-    renderAuthUI();
-    maybeShowPrivacyConsent();
+  // Supabase warns against awaiting its own queries inside this callback (it
+  // can deadlock the client on a token refresh), so the work runs just after it.
+  sb.auth.onAuthStateChange((_event, session) => {
+    setTimeout(async () => {
+      MoriyaAuth.user = (session && session.user) || null;
+      await MoriyaAuth.loadProfile();
+      renderAuthUI();
+      maybeShowPrivacyConsent();
+      scheduleProfileRetry();
+    }, 0);
   });
 }
 initAuth();

@@ -134,4 +134,47 @@ function hhmmToMin(t) {
   return h * 60 + m;
 }
 
-module.exports = { TZ, toLocal, parseRangeQuery, busyByDate, findConflict, hhmmToMin };
+// Israel wall-clock date + time → the exact instant (ms since epoch), with the
+// real offset for that day (+02:00 in winter, +03:00 in summer). Guess the
+// instant as if Israel were UTC, read what Israel's clock shows then, and
+// shift by the difference; a second pass settles the guess across a DST change.
+function israelToEpochMs(date, time) {
+  const [y, mo, d] = date.split('-').map(Number);
+  const [h, mi]    = String(time).split(':').map(Number);
+  const wall = Date.UTC(y, mo - 1, d, h, mi);
+  let ms = wall;
+  for (let i = 0; i < 2; i++) {
+    const l = toLocal(new Date(ms).toISOString());
+    const [ly, lmo, ld] = l.date.split('-').map(Number);
+    const shown = Date.UTC(ly, lmo - 1, ld, 0, l.min);
+    ms += wall - shown;
+  }
+  return ms;
+}
+
+// After inserting an event, did another booking for an overlapping time land
+// first? The pre-insert check and the insert are two separate calls, so two
+// clients submitting the same slot within a second can both pass the check;
+// this second look lets exactly one of them keep it. `listEvents(timeMin,
+// timeMax)` returns Google event objects overlapping that range. Our event
+// loses to any overlapping busy event created before it (ties: lower id wins),
+// so of two racing bookings the earlier one always survives.
+async function lostSlotRace({ ours, date, startMin, endMin, listEvents }) {
+  const pad = n => String(n).padStart(2, '0');
+  const at  = m => `${pad(Math.floor(m / 60))}:${pad(m % 60)}`;
+  const timeMin = new Date(israelToEpochMs(date, at(startMin))).toISOString();
+  const timeMax = new Date(israelToEpochMs(date, at(endMin))).toISOString();
+  const events  = await listEvents(timeMin, timeMax);
+  const ourCreated = Date.parse(ours.created || '') || Date.now();
+  return events.some(e => {
+    if (!e || e.id === ours.id || e.status === 'cancelled') return false;
+    if (e.transparency === 'transparent') return false;       // "free" — not blocking
+    if (!(e.start && e.start.dateTime && e.end && e.end.dateTime)) return false;
+    const s = Date.parse(e.start.dateTime), en = Date.parse(e.end.dateTime);
+    if (!(s < Date.parse(timeMax) && en > Date.parse(timeMin))) return false;
+    const created = Date.parse(e.created || '') || 0;
+    return created < ourCreated || (created === ourCreated && String(e.id) < String(ours.id));
+  });
+}
+
+module.exports = { TZ, toLocal, parseRangeQuery, busyByDate, findConflict, hhmmToMin, israelToEpochMs, lostSlotRace };

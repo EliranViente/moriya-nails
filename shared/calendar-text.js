@@ -77,6 +77,14 @@ function serviceDetailLines(services) {
 
 // The booking page loads this as a plain <script> (the functions above are then
 // simply globals); the server and the Netlify functions require() it.
+// Escape text going into an email's HTML. Names, phones and notes come from
+// clients, so they must never be read as markup in Moriya's inbox.
+function escHtml(v) {
+  return String(v == null ? '' : v)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
 if (typeof module !== 'undefined' && module.exports) {
-  module.exports = { SEPARATE_PREFIX, joinServiceNames, serviceTitle, serviceDetailLines };
+  module.exports = { SEPARATE_PREFIX, joinServiceNames, serviceTitle, serviceDetailLines, escHtml };
 }

@@ -12,7 +12,7 @@ const { serviceTitle, serviceDetailLines } = require('../shared/calendar-text');
 const { deleteClient } = require('../shared/delete-client');
 const { getUserFromToken, isAdminUser } = require('../shared/admin-auth');
 const { runWaitlistNotify } = require('../shared/waitlist-notify');
-const { toLocal, parseRangeQuery, busyByDate, findConflict } = require('../shared/busy-range');
+const { toLocal, parseRangeQuery, busyByDate, findConflict, israelToEpochMs } = require('../shared/busy-range');
 
 const app = express();
 app.use(cors());
@@ -126,8 +126,7 @@ app.post('/api/book', async (req, res) => {
   // configured locally — otherwise this dev server stays "trusted", matching
   // /api/manage-booking's existing local-dev convention below.
   if (SB_ENV.url && SB_ENV.key) {
-    const requestedStart = new Date(`${date}T${time}:00+03:00`);
-    const isUrgent = (requestedStart.getTime() - Date.now()) < URGENT_WINDOW_MS;
+    const isUrgent = (israelToEpochMs(date, time) - Date.now()) < URGENT_WINDOW_MS;
     if (isUrgent) {
       const user = await getUserFromToken(SB_ENV, accessToken);
       if (!isAdminUser(user)) {

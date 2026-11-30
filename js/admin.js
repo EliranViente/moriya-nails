@@ -2246,16 +2246,20 @@ function renderClients() {
   settleClientsScroll();
 }
 
-// After the rows are (re)drawn, bring the table back to its right-hand start so
-// the names are what she sees, and nudge the scroller by a pixel and back. iOS
+// After the rows are (re)drawn, nudge the scroller by a pixel and back: iOS
 // Safari otherwise leaves the pinned name column unpainted until a manual swipe.
+// Only the first draw also brings the table to its right-hand start (the names);
+// later redraws — each search keystroke, an edit — stay wherever she scrolled.
+let clientsScrollSettled = false;
 function settleClientsScroll() {
   const wrap = document.querySelector('.clients-table-wrap');
   if (!wrap) return;
+  const target = clientsScrollSettled ? wrap.scrollLeft : 0;
+  clientsScrollSettled = true;
   requestAnimationFrame(() => {
     // In RTL the start (right edge) is scrollLeft 0; scrolled-left is negative.
-    wrap.scrollLeft = -1;
-    requestAnimationFrame(() => { wrap.scrollLeft = 0; });
+    wrap.scrollLeft = target === 0 ? -1 : target + 1;
+    requestAnimationFrame(() => { wrap.scrollLeft = target; });
   });
 }
 

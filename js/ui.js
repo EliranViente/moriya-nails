@@ -60,6 +60,9 @@ function confirmDialog(opts = {}) {
     confirmText = 'אישור',
     cancelText  = 'ביטול',
     tone        = 'danger',
+    // Optional: called with the dialog element when she confirms. Return false
+    // to keep the dialog open (e.g. a field inside `html` isn't valid yet).
+    beforeConfirm = null,
   } = opts;
 
   const esc = s => String(s)
@@ -88,19 +91,25 @@ function confirmDialog(opts = {}) {
       document.removeEventListener('keydown', onKey);
       setTimeout(() => { overlay.remove(); resolve(result); }, 180);
     };
+    const confirm = () => {
+      if (beforeConfirm && beforeConfirm(overlay) === false) return;
+      close(true);
+    };
     const onKey = (e) => {
       if (e.key === 'Escape') close(false);
-      else if (e.key === 'Enter') close(true);
+      else if (e.key === 'Enter') confirm();
     };
 
-    overlay.querySelector('.cdlg-confirm').addEventListener('click', () => close(true));
+    overlay.querySelector('.cdlg-confirm').addEventListener('click', confirm);
     overlay.querySelector('.cdlg-cancel').addEventListener('click', () => close(false));
     overlay.addEventListener('click', (e) => { if (e.target === overlay) close(false); });
     document.addEventListener('keydown', onKey);
 
     document.body.appendChild(overlay);
-    // Focus the confirm button on the next frame so the pop-in animation plays.
-    requestAnimationFrame(() => overlay.querySelector('.cdlg-confirm').focus());
+    // Focus the first field inside the dialog if it has one, else the confirm
+    // button — on the next frame so the pop-in animation plays.
+    requestAnimationFrame(() =>
+      (overlay.querySelector('.cdlg-body input') || overlay.querySelector('.cdlg-confirm')).focus());
   });
 }
 

@@ -804,14 +804,29 @@ ul { list-style: none; }
 }
 
 .addon-checkbox-label {
+  position: relative;  /* anchors the hidden checkbox below */
   display: flex;
   align-items: center;
   gap: 14px;
   cursor: pointer;
   width: 100%;
 }
+/* Hidden from sight but not from the keyboard or screen readers (display:none
+   would drop it from both): Tab reaches each option and Space toggles it. */
 .addon-checkbox-label input[type="checkbox"] {
-  display: none;
+  position: absolute;
+  inset-inline-start: 0;
+  top: 50%;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+.addon-checkbox-label:has(input[type="checkbox"]:focus-visible) {
+  outline: 3px solid var(--pink-400);
+  outline-offset: 4px;
+  border-radius: var(--radius-sm);
 }
 
 .custom-check {
@@ -2830,6 +2845,16 @@ textarea:focus-visible,
 /* The two manicure bases are a single choice: no checkbox (it reads as "pick
    several"); the whole card is the button and its pink border marks the chosen one. */
 #step-1 .base-treatment-row .custom-check { display: none; }
+.base-none-hint {
+  margin: 4px 2px 0;
+  padding: 10px 14px;
+  font-size: 0.85rem;
+  line-height: 1.5;
+  color: var(--gray-700);
+  background: var(--pink-50);
+  border: 1px dashed var(--pink-300);
+  border-radius: var(--radius-sm);
+}
 /* An option that needs another treatment first: shown, but not selectable.
    Must come after .unchecked – a locked row carries both classes, and these
    two rules have equal specificity, so source order decides. */
@@ -2930,6 +2955,23 @@ textarea:focus-visible,
   margin-bottom: 22px;
   text-align: right;
 }
+/* Waitlist: phone field for a client who has none on file yet. */
+.cdlg-body .cdlg-msg { margin-bottom: 12px; }
+.wl-phone-label { display: block; font-weight: 700; font-size: 0.85rem; margin-bottom: 6px; }
+.wl-phone-input {
+  width: 100%;
+  font-family: var(--font);
+  font-size: 16px;          /* 16px keeps iOS from zooming into the field */
+  padding: 10px 12px;
+  border: 1.5px solid var(--pink-200);
+  border-radius: var(--radius-sm, 10px);
+  background: var(--white);
+  text-align: right;
+  outline: none;
+}
+.wl-phone-input:focus { border-color: var(--pink-400); }
+.wl-phone-input.error { border-color: #e05a5a; }
+.wl-phone-error { color: #c0392b; font-size: 0.82rem; margin-top: 6px; }
 .cdlg-body ul { list-style: none; display: flex; flex-direction: column; gap: 6px; }
 .cdlg-body li { display: flex; align-items: center; gap: 6px; }
 

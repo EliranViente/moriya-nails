@@ -5,7 +5,7 @@
 const { google } = require('googleapis');
 const { serviceTitle, serviceDetailLines } = require('../../shared/calendar-text');
 const { getUserFromToken, isAdminUser } = require('../../shared/admin-auth');
-const { findConflict } = require('../../shared/busy-range');
+const { findConflict, israelToEpochMs, lostSlotRace } = require('../../shared/busy-range');
 
 const CALENDAR_ID = process.env.CALENDAR_ID || '4rsiafj15ii8ae2p0m5i9e9be4@group.calendar.google.com';
 const TZ          = 'Asia/Jerusalem';
@@ -47,15 +47,18 @@ const handler = async (event) => {
   // urgent request) — the only legitimate caller reaching here for such a slot
   // is her own approval action in js/admin.js, which sends an admin accessToken.
   // Without this, a direct POST to this endpoint could bypass the 48h rule
-  // client-side code alone can't enforce. The fixed +03:00 offset is an
-  // approximation (Israel is +02:00 outside DST) — fine for a coarse gate a
-  // couple of hours either side of the 48h line, unlike the wall-clock+timeZone
-  // approach used below for the event itself, which must be exact.
-  const requestedStart = new Date(`${date}T${time}:00+03:00`);
-  const isUrgent = (requestedStart.getTime() - Date.now()) < URGENT_WINDOW_MS;
-  if (isUrgent && SB_ENV.url && SB_ENV.key) {
+  // client-side code alone can't enforce. The start is read as Israel time with
+  // that day's real offset (+02:00 in winter): a fixed +03:00 put the server an
+  // hour off the browser all winter, refusing bookings the page had let through.
+  const isUrgent = (israelToEpochMs(date, time) - Date.now()) < URGENT_WINDOW_MS;
+  if (SB_ENV.url && SB_ENV.key) {
+    // Every booking comes from a logged-in client (or Moriya), so a request
+    // with no valid session is someone calling the endpoint directly.
     const user = await getUserFromToken(SB_ENV, accessToken);
-    if (!isAdminUser(user)) {
+    if (!user) {
+      return { statusCode: 401, headers, body: JSON.stringify({ error: 'login_required' }) };
+    }
+    if (isUrgent && !isAdminUser(user)) {
       return { statusCode: 403, headers, body: JSON.stringify({ error: 'too_soon_needs_approval' }) };
     }
   }
@@ -80,8 +83,9 @@ const handler = async (event) => {
     // someone else may have taken it since. Same overlap rule as the slot
     // picker, so a time that was genuinely free always passes. Only Moriya
     // (admin token + force, after the dashboard warned her) may book over a
-    // clash. If the check itself fails, book as before rather than turn a
-    // client away over a hiccup.
+    // clash. If the check itself fails, the slot can't be vouched for: answer
+    // 503 so the page shows "not booked" rather than risk a double booking
+    // (a Google outage that breaks the check would break the insert too).
     let conflict = null;
     try {
       conflict = await findConflict({
@@ -96,7 +100,11 @@ const handler = async (event) => {
         }
       });
     } catch (err) {
-      console.warn('book: conflict check failed, booking anyway:', err.message);
+      console.warn('book: conflict check failed:', err.message);
+      // An admin is trusted to book anyway; a client is told it didn't go through.
+      if (!force && !isAdminUser(await getUserFromToken(SB_ENV, accessToken))) {
+        return { statusCode: 503, headers, body: JSON.stringify({ error: 'calendar_unavailable' }) };
+      }
     }
     if (conflict) {
       const caller = force ? await getUserFromToken(SB_ENV, accessToken) : null;
@@ -129,6 +137,35 @@ const handler = async (event) => {
         // No colorId – the event inherits the calendar's default color/settings.
       }
     });
+
+    // Second look, now that our event exists: if another booking for an
+    // overlapping time got in first, withdraw ours and report the slot taken.
+    // Moriya's forced bookings over a known clash are exempt. If this look
+    // fails, keep the booking — the pre-insert check already passed.
+    if (!force) {
+      let lost = false;
+      try {
+        lost = await lostSlotRace({
+          ours: ev.data, date, startMin: sh * 60 + sm, endMin: endTotal,
+          listEvents: async (timeMin, timeMax) => {
+            const r = await calendar.events.list({
+              calendarId: CALENDAR_ID, timeMin, timeMax, singleEvents: true, maxResults: 50
+            });
+            return (r.data && r.data.items) || [];
+          }
+        });
+      } catch (err) {
+        console.warn('book: race re-check failed:', err.message);
+      }
+      if (lost) {
+        try {
+          await calendar.events.delete({ calendarId: CALENDAR_ID, eventId: ev.data.id });
+        } catch (err) {
+          console.error('book: could not withdraw raced event:', err.message);
+        }
+        return { statusCode: 409, headers, body: JSON.stringify({ error: 'slot_taken' }) };
+      }
+    }
 
     return { statusCode: 200, headers, body: JSON.stringify({ success: true, eventId: ev.data.id }) };
   } catch (err) {

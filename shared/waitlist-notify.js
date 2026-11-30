@@ -18,6 +18,7 @@
  * inspects the result, so nothing here can break a cancel/reschedule.
  */
 const MoriyaSchedule = require('../js/schedule.js');
+const { escHtml } = require('./calendar-text');
 
 // An opening this many minutes (or fewer) short of what a client asked for is
 // still worth telling Moriya about: freeing that little extra time — a later
@@ -81,9 +82,9 @@ function buildEmail(dateStr, fits, near, siteBaseUrl) {
   const cell  = 'padding:7px 10px;border-bottom:1px solid #f3d7e3';
   const times = t => t.map(MoriyaSchedule.fromMin).join(', ');
   const who = w => `
-        <b>${w.client_name || '—'}</b>
-        <span style="color:#888;white-space:nowrap"> · ${w.client_phone || ''}</span><br>
-        <span style="color:#666;font-size:13px">ביקשה: ${w.services ? `${w.services} · ` : ''}${w.duration_min} דק׳</span><br>`;
+        <b>${escHtml(w.client_name || '—')}</b>
+        <span style="color:#888;white-space:nowrap"> · ${escHtml(w.client_phone || '')}</span><br>
+        <span style="color:#666;font-size:13px">ביקשה: ${w.services ? `${escHtml(w.services)} · ` : ''}${escHtml(w.duration_min)} דק׳</span><br>`;
   const table = rows => `
         <table style="width:100%;border-collapse:collapse;margin:10px 0 18px;font-size:14px">
           <tbody>${rows}</tbody>
