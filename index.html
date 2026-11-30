@@ -6,8 +6,9 @@
   <!-- Reports any JavaScript error a visitor hits to Sentry, which emails Eliran
        about each new issue, so a broken booking flow is found before a client has
        to call about it. Errors only: no session replay, no tracing, and no
-       personal data (IPs, names, phone numbers) is sent. Loaded first in <head>
-       so it catches errors from every script that follows. -->
+       names or phone numbers are sent; IP storage must stay off in the Sentry
+       project's Security & Privacy settings, as the privacy policy promises.
+       Loaded first in <head> so it catches errors from every script that follows. -->
   <script src="https://js-de.sentry-cdn.com/d27a771046dea6685a4e8f8bd41010f5.min.js" crossorigin="anonymous"></script>
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>מוריה ניילס – Moriya Nails | מניקור ועיצוב ציפורניים</title>
@@ -781,10 +782,16 @@
               <p class="policy-hint" id="policy-hint">יש לפתוח ולקרוא את נהלי הטיפול כדי לאשר</p>
             </div>
 
+
             <div class="step-nav">
               <button type="button" class="btn-back" id="back-step2">→ חזרה</button>
               <button type="submit" class="btn-confirm">אשרי הזמנה ✓</button>
             </div>
+
+            <!-- Privacy notice at the point of collection (Privacy Protection Law, s. 11) -->
+            <p class="privacy-notice">
+              בלחיצה על "אשרי הזמנה" הנני מאשרת כי קראתי את <button type="button" class="policy-link" data-open-privacy>מדיניות הפרטיות</button> ואני מסכימה לה.
+            </p>
           </form>
         </div>
 
@@ -1013,7 +1020,7 @@
         </div>
       </div>
 
-      <p class="contact-copy">© 2026 Moriya Nails · כל הזכויות שמורות</p>
+      <p class="contact-copy">© 2026 Moriya Nails · כל הזכויות שמורות · <button type="button" class="contact-copy-link" data-open-privacy>מדיניות פרטיות</button></p>
     </div>
   </section>
 
@@ -1058,6 +1065,58 @@
         <li>כל טיפול שייעשה כנגד המלצתי המקצועית הינו באחריות הלקוחה בלבד.</li>
       </ol>
       <button type="button" class="btn-next" id="policy-agree">קראתי ואני מאשרת ✓</button>
+    </div>
+  </div>
+
+  <!-- ──────────────── PRIVACY POLICY MODAL ────────────────
+       The notice the Privacy Protection Law (as amended by Amendment 13) requires
+       wherever personal data is collected: what is collected, why, whether giving
+       it is required, who receives it (incl. abroad), and the client's rights.
+       Keep it in step with the code: a new service that receives client data
+       (like Sentry) needs a line here, and the update date below. -->
+  <div class="modal-overlay" id="privacy-modal" style="display:none;">
+    <div class="modal-card a11y-statement-card" role="dialog" aria-modal="true" aria-labelledby="privacy-title">
+      <button class="modal-close" id="privacy-close" aria-label="סגירה">✕</button>
+      <h3 class="modal-title" id="privacy-title">מדיניות פרטיות</h3>
+      <div class="a11y-statement-body privacy-body">
+        <p>מוריה ניילס (להלן: "העסק") מכבדת את פרטיותך. מדיניות זו מסבירה איזה מידע נאסף באתר, לשם מה, למי הוא מועבר ומהן זכויותייך, בהתאם לחוק הגנת הפרטיות, התשמ"א-1981 ולתקנות שלפיו.</p>
+
+        <h4>איזה מידע נאסף</h4>
+        <ul>
+          <li><strong>התחברות עם Google:</strong> שם וכתובת אימייל מחשבון ה-Google שלך.</li>
+          <li><strong>קביעת תור:</strong> שם מלא, מספר טלפון, הטיפולים שבחרת, מועד התור והערות שכתבת.</li>
+          <li><strong>רשימת המתנה וחוות דעת:</strong> שם, טלפון והתאריך המבוקש; דירוג ותוכן חוות הדעת. חוות דעת מוצגת באתר עם שמך הפרטי והאות הראשונה של שם המשפחה בלבד.</li>
+          <li><strong>מידע טכני על תקלות:</strong> ראי סעיף "ניטור תקלות טכניות" בהמשך.</li>
+        </ul>
+
+        <h4>לשם מה המידע משמש</h4>
+        <p>לקביעת התורים, ניהולם, שינויים וביטולים, תזכורות ועדכונים על תורים שהתפנו, הצגת חוות דעת באתר, ותפעול תקין ואבטחה של האתר. המידע אינו משמש לדיוור שיווקי ואינו נמכר לאיש.</p>
+
+        <h4>האם חובה למסור את המידע</h4>
+        <p>אין חובה חוקית למסור את המידע, והמסירה תלויה ברצונך ובהסכמתך. עם זאת, בלי שם, טלפון והתחברות לא ניתן לקבוע תור דרך האתר. אפשר תמיד לקבוע תור גם בוואטסאפ.</p>
+
+        <h4>ניטור תקלות טכניות</h4>
+        <p>כדי לגלות ולתקן מהר תקלות שעלולות למנוע קביעת תור, האתר משתמש בשירות Sentry של חברת Functional Software, Inc. כאשר מתרחשת שגיאה טכנית בדפדפן או בשרת, נשלח ל-Sentry דיווח הכולל את תיאור השגיאה, הכתובת באתר שבה אירעה, סוג הדפדפן, מערכת ההפעלה והמכשיר, ופעולות טכניות שקדמו לה באתר.</p>
+        <p>הדיווח אינו כולל את שמך, הטלפון, האימייל או תוכן שהקלדת בטפסים, ואינו כולל הקלטה של המסך. כתובת ה-IP אינה נשמרת. המידע נשמר בשרתי Sentry באיחוד האירופי, משמש לתיקון תקלות בלבד ונמחק אוטומטית בתוך 90 יום לכל היותר.</p>
+
+        <h4>למי המידע מועבר</h4>
+        <p>המידע נגיש לבעלת העסק ולמי שמתחזק עבורה את האתר. לצורך הפעלת האתר נעשה שימוש בספקי שירות שמעבדים את המידע עבור העסק בלבד: Supabase (מסד הנתונים וההתחברות), Google (התחברות ויומן התורים), Netlify (אחסון האתר), Resend (שליחת התראות במייל לבעלת העסק) ו-Sentry (ניטור תקלות). חלק מהספקים שומרים את המידע בשרתים מחוץ לישראל, לרבות בארצות הברית ובאיחוד האירופי, בהתאם לתקנות הגנת הפרטיות (העברת מידע אל מאגרי מידע שמחוץ לגבולות המדינה). מידע לא יימסר לגורם אחר אלא אם נדרש לכך על פי דין.</p>
+
+        <h4>אחסון בדפדפן</h4>
+        <p>האתר אינו משתמש בעוגיות פרסום או מעקב. בדפדפן נשמרים רק נתוני ההתחברות שלך והעדפות תפריט הנגישות, כדי שהאתר יעבוד כראוי.</p>
+
+        <h4>אבטחת מידע ושמירתו</h4>
+        <p>העסק נוקט אמצעים סבירים לאבטחת המידע, ובהם הצפנת התקשורת, הגבלת הגישה לבעלת העסק בלבד וגיבויים. המידע נשמר כל עוד יש לך חשבון באתר או כל עוד הוא נדרש לניהול התורים ולהתנהלות העסק.</p>
+
+        <h4>הזכויות שלך</h4>
+        <p>את רשאית לעיין במידע שנשמר עלייך, לבקש לתקן מידע שגוי או לא מעודכן, ולבקש למחוק את החשבון והמידע שלך. לכל בקשה או שאלה בנושא פרטיות אפשר לפנות אלינו:</p>
+        <p class="a11y-statement-contact">
+          מוריה ניילס, יעקב בר סימנטוב 18 יהוד<br />
+          טלפון / וואטסאפ: <a href="tel:+972504264057">050-4264057</a><br />
+          אימייל: <a href="mailto:moriya681@gmail.com">moriya681@gmail.com</a>
+        </p>
+        <p class="a11y-statement-date">תאריך עדכון המדיניות: 30.11.2026</p>
+      </div>
     </div>
   </div>
 
