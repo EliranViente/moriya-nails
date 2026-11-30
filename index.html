@@ -8,7 +8,15 @@
        to call about it. Errors only: no session replay, no tracing, and no
        names or phone numbers are sent; IP storage must stay off in the Sentry
        project's Security & Privacy settings, as the privacy policy promises.
-       Loaded first in <head> so it catches errors from every script that follows. -->
+       Loaded first in <head> so it catches errors from every script that follows.
+       sentryOnLoad is the loader's hook for our own init options; it must be
+       defined before the loader script. sendDefaultPii:false keeps IPs, cookies
+       and headers out of every report. -->
+  <script>
+    window.sentryOnLoad = function () {
+      Sentry.init({ sendDefaultPii: false });
+    };
+  </script>
   <script src="https://js-de.sentry-cdn.com/d27a771046dea6685a4e8f8bd41010f5.min.js" crossorigin="anonymous"></script>
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>מוריה ניילס – Moriya Nails | מניקור ועיצוב ציפורניים</title>
