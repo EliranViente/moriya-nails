@@ -13,7 +13,9 @@ const SUPABASE_URL =
 const SUPABASE_ANON_KEY =
   process.env.SUPABASE_ANON_KEY || 'sb_publishable_C77ymTC07RcpoMwmNDESRw_V_gY31OG';
 
-exports.handler = async () => {
+const { withSentry } = require('../../shared/sentry');
+
+const handler = async () => {
   try {
     const res = await fetch(
       `${SUPABASE_URL}/rest/v1/profiles?select=id&limit=1`,
@@ -31,3 +33,6 @@ exports.handler = async () => {
     return { statusCode: 500, body: 'keep-alive error' };
   }
 };
+
+// Reports throws and 5xx answers to Sentry (see shared/sentry.js).
+exports.handler = withSentry('keepalive', handler);

@@ -98,7 +98,9 @@ async function sendEmail(subject, html) {
   else console.log('reminder-nudge: email sent');
 }
 
-exports.handler = async () => {
+const { withSentry } = require('../../shared/sentry');
+
+const handler = async () => {
   try {
     const target = jerusalemDatePlus(DAYS_AHEAD);
     const appts  = await fetchAppointments(target);
@@ -114,3 +116,6 @@ exports.handler = async () => {
     return { statusCode: 500, body: 'reminder-nudge error' };
   }
 };
+
+// Reports throws and 5xx answers to Sentry (see shared/sentry.js).
+exports.handler = withSentry('reminder-nudge', handler);

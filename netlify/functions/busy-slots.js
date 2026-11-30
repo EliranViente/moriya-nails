@@ -41,7 +41,9 @@ async function queryFreebusy(timeMin, timeMax) {
   return (cal && cal.busy) || [];
 }
 
-exports.handler = async (event) => {
+const { withSentry } = require('../../shared/sentry');
+
+const handler = async (event) => {
   const headers = { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' };
   const range = parseRangeQuery(event.queryStringParameters);
   if (range.error) {
@@ -59,3 +61,6 @@ exports.handler = async (event) => {
     return { statusCode: 500, headers, body: JSON.stringify({ error: 'Failed to fetch calendar data', detail: err.message }) };
   }
 };
+
+// Reports throws and 5xx answers to Sentry (see shared/sentry.js).
+exports.handler = withSentry('busy-slots', handler);

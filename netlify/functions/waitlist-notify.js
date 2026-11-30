@@ -8,7 +8,9 @@
  */
 const { runWaitlistNotify } = require('../../shared/waitlist-notify');
 
-exports.handler = async (event) => {
+const { withSentry } = require('../../shared/sentry');
+
+const handler = async (event) => {
   const headers = { 'Content-Type': 'application/json' };
   const ok = { statusCode: 200, headers, body: JSON.stringify({ success: true }) };
 
@@ -30,3 +32,6 @@ exports.handler = async (event) => {
   });
   return { statusCode: status, headers, body: JSON.stringify(payload) };
 };
+
+// Reports throws and 5xx answers to Sentry (see shared/sentry.js).
+exports.handler = withSentry('waitlist-notify', handler);
