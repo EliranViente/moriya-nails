@@ -2868,7 +2868,7 @@ document.getElementById('policy-agree')?.addEventListener('click', () => {
   closePolicyModal();
 });
 // ═══════════════════════════════════════════════════════════════════════════════
-//  PRIVACY POLICY – opened from the footer and from the booking form's notice
+//  PRIVACY POLICY – opened from the footer link and the first-login consent window
 // ═══════════════════════════════════════════════════════════════════════════════
 function openPrivacyModal() {
   const modal = document.getElementById('privacy-modal');

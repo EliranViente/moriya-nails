@@ -3368,15 +3368,7 @@ a, button, label, .nav-link, .time-slot, .cal-day, .qty-btn,
   scroll-behavior: auto !important;
 }
 
-/* ── Privacy policy: notice in the booking form, footer link, modal headings ── */
-.privacy-notice {
-  margin: 12px 0 0;
-  text-align: center;
-  font-size: 0.78rem;
-  line-height: 1.6;
-  color: var(--gray-400);
-}
-.privacy-notice .policy-link { font-size: inherit; }
+/* ── Privacy policy: footer link, modal headings ── */
 .contact-copy-link {
   background: none;
   border: none;
