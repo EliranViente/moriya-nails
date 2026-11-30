@@ -2242,6 +2242,21 @@ function renderClients() {
                        title="הסרת הלקוחה" aria-label="הסרת ${escAttr(c.full_name || c.email || 'הלקוחה')}">🗑</button>` : ''}
       </td>
     </tr>`).join('');
+
+  settleClientsScroll();
+}
+
+// After the rows are (re)drawn, bring the table back to its right-hand start so
+// the names are what she sees, and nudge the scroller by a pixel and back. iOS
+// Safari otherwise leaves the pinned name column unpainted until a manual swipe.
+function settleClientsScroll() {
+  const wrap = document.querySelector('.clients-table-wrap');
+  if (!wrap) return;
+  requestAnimationFrame(() => {
+    // In RTL the start (right edge) is scrollLeft 0; scrolled-left is negative.
+    wrap.scrollLeft = -1;
+    requestAnimationFrame(() => { wrap.scrollLeft = 0; });
+  });
 }
 
 // Escape a value going into a double-quoted HTML attribute.
