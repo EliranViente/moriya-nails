@@ -940,11 +940,14 @@ async function saveNewTreatment(card, kind, section) {
 }
 
 async function loadClients() {
-  const { data, error } = await MoriyaAuth.sb
-    .from('profiles')
-    .select('id, full_name, phone, email, last_appointment, last_login, created_at, feet_gel_allowed')
-    // Newest sign-ups on top, the longest-standing clients at the bottom.
+  const cols = 'id, full_name, phone, email, last_appointment, last_login, created_at, feet_gel_allowed';
+  // Newest sign-ups on top, the longest-standing clients at the bottom.
+  const query = select => MoriyaAuth.sb.from('profiles').select(select)
     .order('created_at', { ascending: false, nullsFirst: false });
+  let { data, error } = await query(cols + ', policy_accepted_at');
+  // policy_accepted_at isn't in the database until schema.sql is re-run:
+  // show the list without it rather than an empty one.
+  if (error && error.code === '42703') ({ data, error } = await query(cols));
   if (error) { console.warn('loadClients:', error.message); dash.clients = []; }
   else dash.clients = data || [];
   dash.clientsCount = dash.clients.length;
@@ -2203,7 +2206,7 @@ function renderClients() {
 
   if (!list.length) {
     const msg = q ? 'לא נמצאו לקוחות תואמות' : 'אין עדיין לקוחות';
-    tbody.innerHTML = `<tr><td colspan="8" class="clients-empty">${msg}</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="9" class="clients-empty">${msg}</td></tr>`;
     return;
   }
 
@@ -2226,6 +2229,7 @@ function renderClients() {
       <td>${fmtStamp(c.last_appointment, true)}</td>
       <td>${fmtStamp(c.last_login, true)}</td>
       <td>${fmtStamp(c.created_at, false)}</td>
+      <td>${fmtStamp(c.policy_accepted_at, true)}</td>
       <td class="cl-fg">
         <label class="fg-toggle" title="הרשאה לקביעת תור ללק ג'ל ברגליים">
           <input type="checkbox" class="fg-check" data-client-id="${c.id}"

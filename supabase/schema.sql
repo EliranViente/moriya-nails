@@ -39,13 +39,18 @@ create table if not exists public.profiles (
   feet_gel_allowed boolean not null default false,
   -- When the client approved the site's privacy policy. Asked once, on the first
   -- login after it was introduced (js/auth.js – privacy consent); null = not yet.
-  privacy_accepted_at timestamptz
+  privacy_accepted_at timestamptz,
+  -- When the client first approved the treatment policies (נהלי הטיפול) on the
+  -- booking form. Saved with her first booking after approving; from then on the
+  -- box arrives ticked and she isn't asked again (js/app.js); null = not yet.
+  policy_accepted_at timestamptz
 );
 -- Add the columns on databases created before they existed.
 alter table public.profiles add column if not exists last_login       timestamptz;
 alter table public.profiles add column if not exists last_appointment timestamptz;
 alter table public.profiles add column if not exists feet_gel_allowed boolean not null default false;
 alter table public.profiles add column if not exists privacy_accepted_at timestamptz;
+alter table public.profiles add column if not exists policy_accepted_at  timestamptz;
 
 -- Only an admin may grant or revoke the feet gel-polish flag. RLS alone can't
 -- express this: clients need to update their own profile (name/phone on every

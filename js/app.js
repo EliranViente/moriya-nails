@@ -1532,6 +1532,7 @@ document.getElementById('go-step3')?.addEventListener('click', () => {
   showStep(3);
   renderOrderSummary();
   prefillUserDetails();
+  applySavedPolicyConsent();
 });
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -1811,6 +1812,17 @@ document.getElementById('booking-form')?.addEventListener('submit', async e => {
       .update({ full_name: name, phone }).eq('id', uid);
     if (profileErr) console.warn('Profile update failed:', profileErr.message);
     else MoriyaAuth.profile = Object.assign({}, MoriyaAuth.profile, { full_name: name, phone });
+
+    // First booking after approving the treatment policies: remember when she
+    // approved, so she's never asked again. Its own write, so a database that
+    // doesn't have the column yet can't take the name/phone update down with it.
+    if (!hasSavedPolicyConsent()) {
+      const acceptedAt = policyAcceptedAt || new Date().toISOString();
+      const { error: policyErr } = await MoriyaAuth.sb.from('profiles')
+        .update({ policy_accepted_at: acceptedAt }).eq('id', uid);
+      if (policyErr) console.warn('Policy consent save failed:', policyErr.message);
+      else MoriyaAuth.profile = Object.assign({}, MoriyaAuth.profile, { policy_accepted_at: acceptedAt });
+    }
 
     // supabase-js reports a rejected write in the returned `error` rather than
     // throwing, so the result must be read — awaiting it bare would let a failed
@@ -2639,6 +2651,29 @@ document.getElementById('appts-modal')?.addEventListener('click', (e) => {
 // ═══════════════════════════════════════════════════════════════════════════════
 //  TREATMENT POLICIES – open, read, confirm
 // ═══════════════════════════════════════════════════════════════════════════════
+// A client approves the policies once. The moment she ticks the box is kept
+// here and saved on her profile (policy_accepted_at) with the booking; every
+// later booking form opens with the box already ticked.
+let policyAcceptedAt = null;
+
+function hasSavedPolicyConsent() {
+  return !!(MoriyaAuth.profile && MoriyaAuth.profile.policy_accepted_at);
+}
+
+function applySavedPolicyConsent() {
+  if (!hasSavedPolicyConsent()) return;
+  const chk = document.getElementById('chk-policy');
+  if (chk) { chk.disabled = false; chk.checked = true; }
+  document.getElementById('policy-consent')?.classList.remove('error');
+  const hint = document.getElementById('policy-hint');
+  if (hint) {
+    const d = new Date(MoriyaAuth.profile.policy_accepted_at);
+    const when = d.toLocaleDateString('he-IL') + ' ' +
+                 d.toLocaleTimeString('he-IL', { hour: '2-digit', minute: '2-digit' });
+    hint.textContent = `אישרת את נהלי הטיפול ב-${when} ✓`;
+  }
+}
+
 function openPolicyModal() {
   const modal = document.getElementById('policy-modal');
   if (modal) modal.style.display = 'flex';
@@ -2662,6 +2697,7 @@ document.getElementById('policy-modal')?.addEventListener('click', (e) => {
 document.getElementById('policy-agree')?.addEventListener('click', () => {
   const chk = document.getElementById('chk-policy');
   if (chk) { chk.disabled = false; chk.checked = true; }
+  if (!policyAcceptedAt) policyAcceptedAt = new Date().toISOString();
   document.getElementById('policy-consent')?.classList.remove('error');
   const hint = document.getElementById('policy-hint');
   if (hint) hint.textContent = 'אישרת את נהלי הטיפול ✓';
@@ -2693,6 +2729,7 @@ document.getElementById('chk-policy')?.addEventListener('change', (e) => {
   const consent = document.getElementById('policy-consent');
   const hint    = document.getElementById('policy-hint');
   if (e.target.checked) {
+    if (!policyAcceptedAt) policyAcceptedAt = new Date().toISOString();
     consent?.classList.remove('error');
     if (hint) hint.textContent = 'אישרת את נהלי הטיפול ✓';
   } else if (hint) {
