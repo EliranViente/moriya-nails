@@ -1411,7 +1411,7 @@ function renderSameDayNote(message) {
 
 function renderSlots(slots, container, dateStr) {
   if (slots.length === 0) {
-    container.innerHTML = '<div class="no-slots">אין שעות פנויות ביום זה 😔<br/>נסי לבחור יום שישי אחר</div>' +
+    container.innerHTML = '<div class="no-slots">אין שעות פנויות ביום זה 😔<br/>נסי לבחור יום אחר</div>' +
       '<button type="button" class="waitlist-cta" id="waitlist-cta">🔔 הודיעו לי אם יתפנה תור</button>';
     const btn = document.getElementById('waitlist-cta');
     if (btn && dateStr) btn.addEventListener('click', () => joinWaitlist(dateStr));
@@ -1562,7 +1562,7 @@ function renderOrderSummary() {
 
   box.innerHTML = `
     <h4>סיכום הזמנה</h4>
-    <div class="summary-item"><span>📅 תאריך</span><span>${dateDisplay} (שישי)</span></div>
+    <div class="summary-item"><span>📅 תאריך</span><span>${dateDisplay} (${heWeekday(state.selectedDate)})</span></div>
     <div class="summary-item"><span>⏰ שעה</span><span>${state.selectedTime}</span></div>
     ${baseRow}
     ${addonRows}
@@ -1929,13 +1929,18 @@ document.getElementById('booking-form')?.addEventListener('submit', async e => {
   window.MoriyaReviews?.offerAfterBooking();
 });
 
+// Hebrew weekday name for a 'YYYY-MM-DD' date, e.g. "שישי".
+const HE_WEEKDAYS = ['ראשון', 'שני', 'שלישי', 'רביעי', 'חמישי', 'שישי', 'שבת'];
+function heWeekday(dateStr) {
+  return HE_WEEKDAYS[new Date(`${dateStr}T00:00:00`).getDay()];
+}
+
 // Format a 'YYYY-MM-DD' date as a friendly Hebrew string, e.g. "יום שישי, 27 ביוני 2026".
 function formatHebrewDate(dateStr) {
-  const dayNames   = ['ראשון', 'שני', 'שלישי', 'רביעי', 'חמישי', 'שישי', 'שבת'];
   const monthNames = ['ינואר', 'פברואר', 'מרץ', 'אפריל', 'מאי', 'יוני',
                       'יולי', 'אוגוסט', 'ספטמבר', 'אוקטובר', 'נובמבר', 'דצמבר'];
   const dt = new Date(`${dateStr}T00:00:00`);
-  return `יום ${dayNames[dt.getDay()]}, ${dt.getDate()} ב${monthNames[dt.getMonth()]} ${dt.getFullYear()}`;
+  return `יום ${HE_WEEKDAYS[dt.getDay()]}, ${dt.getDate()} ב${monthNames[dt.getMonth()]} ${dt.getFullYear()}`;
 }
 
 // Fill the confirmation card with appointment details and show the success step.
@@ -2277,7 +2282,7 @@ async function cancelAppointment(id, appts) {
   openMyAppointments();
 }
 
-// ─── Waitlist (Phase 1) — register interest in a fully-booked Friday ─────────
+// ─── Waitlist (Phase 1) — register interest in a fully-booked day ─────────
 // No slot is reserved: this only tells Moriya someone wants a slot on this
 // date, via an email once one opens (see netlify/functions/waitlist-notify.js
 // and js/admin.js's manual "הודיעי ללקוחה" button).
@@ -2305,7 +2310,7 @@ async function joinWaitlist(dateStr) {
   // so ask for it right here and keep it on her profile for next time.
   const savedPhone = ((MoriyaAuth.profile && MoriyaAuth.profile.phone) || '').trim();
   let phone = savedPhone;
-  const intro = `נודיע למוריה שאת מעוניינת בתור ביום שישי ה-${dateLabel}. אם יתפנה תור באותו יום, היא תשלח לך הודעה בוואטסאפ.`;
+  const intro = `נודיע למוריה שאת מעוניינת בתור ביום ${heWeekday(dateStr)} ה-${dateLabel}. אם יתפנה תור באותו יום, היא תשלח לך הודעה בוואטסאפ.`;
   const ok = await confirmDialog({
     icon:        '🔔',
     title:       'להצטרף לרשימת ההמתנה?',
@@ -2378,7 +2383,7 @@ async function joinWaitlist(dateStr) {
   await confirmDialog({
     icon:  '💌',
     title: 'נרשמת לרשימת ההמתנה!',
-    html:  `נרשמת לרשימת ההמתנה ליום שישי ה-${dateLabel} 💌<br/>
+    html:  `נרשמת לרשימת ההמתנה ליום ${heWeekday(dateStr)} ה-${dateLabel} 💌<br/>
             אם יתפנה תור באותו יום, מוריה תשלח לך הודעה בוואטסאפ.<br/><br/>
             <span style="color:#999;font-size:13px">שימי לב: ההרשמה לא שומרת לך תור — זו רק התראה שתקבלי ראשונה 🙏</span>`,
     confirmText: 'הבנתי 💕',

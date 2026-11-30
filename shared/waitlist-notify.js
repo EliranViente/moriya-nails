@@ -27,6 +27,14 @@ const NEAR_MISS_MIN = 15;
 // The shortest treatment on the menu; nothing shorter is an opening at all.
 const BASE_MIN = 75;
 
+// Hebrew weekday of a 'YYYY-MM-DD' date. Read in UTC so the server's own
+// timezone can't shift it to the neighbouring day.
+const HE_WEEKDAYS = ['ראשון', 'שני', 'שלישי', 'רביעי', 'חמישי', 'שישי', 'שבת'];
+function heWeekday(dateStr) {
+  const [y, m, d] = dateStr.split('-').map(Number);
+  return HE_WEEKDAYS[new Date(Date.UTC(y, m - 1, d)).getUTCDay()];
+}
+
 function dmy(dateStr) {
   const [y, m, d] = dateStr.split('-');
   return `${d}/${m}/${y}`;
@@ -113,8 +121,8 @@ function buildEmail(dateStr, fits, near, siteBaseUrl) {
            אם תפני את הדקות החסרות (למשל לסיים מעט מאוחר יותר או לקצר הפסקה), הן יוכלו לקבוע:</p>
         ${table(nearRows)}` : '';
 
-  const heading = fits.length ? `🔔 התפנה תור ביום שישי ${dmy(dateStr)}`
-                              : `⏳ כמעט התפנה תור ביום שישי ${dmy(dateStr)}`;
+  const heading = fits.length ? `🔔 התפנה תור ביום ${heWeekday(dateStr)} ${dmy(dateStr)}`
+                              : `⏳ כמעט התפנה תור ביום ${heWeekday(dateStr)} ${dmy(dateStr)}`;
 
   const adminLink = `${siteBaseUrl}/admin.html?waitlist=1`;
 
@@ -125,7 +133,7 @@ function buildEmail(dateStr, fits, near, siteBaseUrl) {
         ${heading}
       </div>
       <div style="padding:22px;color:#333;font-size:15px;line-height:1.7">
-        <p>שלום מוריה,<br>יש עדכון לגבי רשימת ההמתנה ליום שישי, ${dmy(dateStr)}.</p>
+        <p>שלום מוריה,<br>יש עדכון לגבי רשימת ההמתנה ליום ${heWeekday(dateStr)}, ${dmy(dateStr)}.</p>
         ${fitBlock}
         ${nearBlock}
         <p style="margin:18px 0 6px">היכנסי לדשבורד כדי להודיע להן:</p>
@@ -136,8 +144,8 @@ function buildEmail(dateStr, fits, near, siteBaseUrl) {
 
   return {
     subject: fits.length
-      ? `🔔 התפנה תור ביום שישי ${dmy(dateStr)} — יש ממתינות ברשימה`
-      : `⏳ כמעט התפנה תור ביום שישי ${dmy(dateStr)} — חסרות דקות ספורות`,
+      ? `🔔 התפנה תור ביום ${heWeekday(dateStr)} ${dmy(dateStr)} — יש ממתינות ברשימה`
+      : `⏳ כמעט התפנה תור ביום ${heWeekday(dateStr)} ${dmy(dateStr)} — חסרות דקות ספורות`,
     html
   };
 }

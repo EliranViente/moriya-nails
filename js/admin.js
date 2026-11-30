@@ -195,7 +195,7 @@ function waitlistNoticeText(w) {
   return [
     `שלום ${w.client_name} ${EMO.heart}`,
     ``,
-    `התפנה תור ביום שישי ${fmtDate(w.date)} ב-Moriya Nails ${EMO.polish}`,
+    `התפנה תור ביום ${dowLabel(w.date)} ${fmtDate(w.date)} ב-Moriya Nails ${EMO.polish}`,
     ``,
     `כדאי למהר ולקבוע כדי להספיק את השעה הנוחה לך`,
     ``,
@@ -1821,7 +1821,7 @@ async function deleteBreak(date, brkKind, id) {
     title:       `לבטל את ${what} ביום זה?`,
     message:     brkKind === 'block'
       ? 'החסימה תוסר והזמן יחזור להיות פנוי לתורים.'
-      : `${what} תבוטל בתאריך הזה בלבד — כל שאר ימי שישי ימשיכו כרגיל.`,
+      : `${what} תבוטל בתאריך הזה בלבד — כל שאר הימים ימשיכו כרגיל.`,
     confirmText: 'כן, בטלי',
     cancelText:  'חזרה',
     tone:        'danger',
