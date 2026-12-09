@@ -79,6 +79,15 @@ const EMO = {
 const SITE_URL = 'https://moriya-nails.netlify.app';
 const REVIEW_LINK = `${SITE_URL}/?review=1#reviews`;
 
+// What she pays at this appointment — including a no-show fee it carries.
+function paymentLine(appt) {
+  const fee = noShowFeeOn(appt);
+  const own = Number(appt.total_price || 0);
+  return fee
+    ? `${EMO.money} לתשלום: ${ils(own + fee)} (כולל ${ils(fee)} על תור שלא התקיים)`
+    : `${EMO.money} לתשלום: ${ils(own)}`;
+}
+
 // A warm, on-brand reminder message carrying the appointment's details.
 function reminderText(appt) {
   const svc = (appt.services || []).map(s => s.name).join(' · ') || "מניקור לק ג'ל";
@@ -92,7 +101,7 @@ function reminderText(appt) {
     `${EMO.clock} ${time}`,
     `${EMO.facial} ${svc}`,
     `${EMO.hourglass} משך משוער: ${appt.duration_min} דק׳`,
-    `${EMO.money} לתשלום: ${ils(Number(appt.total_price || 0))}`,
+    paymentLine(appt),
     ``,
     `${EMO.pin} כתובת: ${STUDIO_ADDR}`,
     `${EMO.parking} הגעה וחניה: ${VENUE_MAPS}`,
@@ -160,7 +169,7 @@ function approvedText(appt) {
     `${EMO.clock} ${time}`,
     `${EMO.facial} ${svc}`,
     `${EMO.hourglass} משך משוער: ${appt.duration_min} דק׳`,
-    `${EMO.money} לתשלום: ${ils(Number(appt.total_price || 0))}`,
+    paymentLine(appt),
     ``,
     `${EMO.pin} כתובת: ${STUDIO_ADDR}`,
     `${EMO.parking} הגעה וחניה: ${VENUE_MAPS}`,
@@ -1170,9 +1179,10 @@ function monthShortLabel(key) {
 // Totals of one calendar month, split into done and still-to-come.
 function monthStats(key) {
   const appts = dash.appointments.filter(a => isRevenueAppt(a) && monthKey(a.date) === key);
+  const fees = noShowFeesByCarrier();
   let done = 0, future = 0;
   appts.forEach(a => {
-    const price = Number(a.total_price || 0);
+    const price = revenueOf(a, fees);
     if (isPastAppt(a)) done += price; else future += price;
   });
   const days = new Set(appts.map(a => a.date)).size;
@@ -1223,11 +1233,12 @@ function aggregateMonthByDay(key) {
   const n = daysInMonth(key);
   const done = Array(n).fill(0), future = Array(n).fill(0);
   const doneClients = Array(n).fill(0), futureClients = Array(n).fill(0);
+  const fees = noShowFeesByCarrier();
   dash.appointments
     .filter(a => isRevenueAppt(a) && monthKey(a.date) === key)
     .forEach(a => {
       const i = Number(a.date.slice(8, 10)) - 1;
-      const price = Number(a.total_price || 0);
+      const price = revenueOf(a, fees);
       if (isPastAppt(a)) { done[i] += price; doneClients[i] += 1; }
       else { future[i] += price; futureClients[i] += 1; }
     });
@@ -1438,11 +1449,12 @@ function exportMonthRows() {
 // Sheet 2 – one row per working day, the numbers plotted in the daily charts.
 function exportDayRows() {
   const map = new Map(); // date -> { done, future, clients }
+  const fees = noShowFeesByCarrier();
   dash.appointments
     .filter(isRevenueAppt)
     .forEach(a => {
       const e = map.get(a.date) || { done: 0, future: 0, clients: 0 };
-      const price = Number(a.total_price || 0);
+      const price = revenueOf(a, fees);
       if (isPastAppt(a)) e.done += price; else e.future += price;
       e.clients += 1;
       map.set(a.date, e);
@@ -1464,6 +1476,7 @@ function exportDayRows() {
 // Sheet 3 – every appointment on record, cancelled ones included and marked,
 // so nothing is lost even though the aggregates above leave them out.
 function exportApptRows() {
+  const fees = noShowFeesByCarrier();
   return dash.appointments
     .slice()
     .sort((a, b) => (a.date + a.start_time).localeCompare(b.date + b.start_time))
@@ -1477,6 +1490,7 @@ function exportApptRows() {
       'טיפולים': (a.services || []).map(s => s.name).join(' · '),
       'משך (דק׳)': Number(a.duration_min || 0),
       'מחיר ₪': Number(a.total_price || 0),
+      'חוב תור שלא התקיים ₪': noShowFeeOn(a, fees) || '',
       'סטטוס': STATUS_HE[effectiveStatus(a)] || a.status,
       'הערות': a.notes || '',
       'נקבע בתאריך': a.created_at ? fmtDate(String(a.created_at).slice(0, 10)) : '',
@@ -1521,7 +1535,7 @@ function exportToExcel() {
 
   // ── Sheet 3: appointment by appointment ──
   const appts = XLSX.utils.json_to_sheet(exportApptRows());
-  appts['!cols'] = colWidths([14, 14, 12, 8, 20, 15, 34, 12, 12, 12, 28, 14]);
+  appts['!cols'] = colWidths([14, 14, 12, 8, 20, 15, 34, 12, 12, 18, 12, 28, 14]);
   XLSX.utils.book_append_sheet(wb, appts, 'פירוט תורים');
 
   XLSX.writeFile(wb, `moriya-nails-report-${todayStr()}.xlsx`);
@@ -2155,6 +2169,20 @@ const isCountedAppt = a => occupiesSlot(a) && a.status !== 'pending_urgent_appro
 // Brings in money: a counted appointment the client actually came to. A
 // no-show is left out of every revenue figure (and the clients-per-day chart).
 const isRevenueAppt = a => isCountedAppt(a) && a.status !== 'no_show';
+
+// No-show fees by the appointment that carries them (carrier id → ₪), see
+// js/no-show.js. A no-show brings in nothing itself; its fee is revenue of the
+// appointment it is collected at — "done" once that one has taken place,
+// "future" while it is still ahead — so it lands in that appointment's month.
+function noShowFeesByCarrier() {
+  const fees = new Map();
+  MoriyaNoShow.allocate(dash.appointments).carriedBy.forEach((list, id) =>
+    fees.set(id, MoriyaNoShow.sumFees(list)));
+  return fees;
+}
+const noShowFeeOn = (a, fees = noShowFeesByCarrier()) => fees.get(String(a.id)) || 0;
+// What an appointment brings in: its own price plus any no-show fee it carries.
+const revenueOf = (a, fees) => Number(a.total_price || 0) + noShowFeeOn(a, fees);
 
 // Do two appointments occupy overlapping time on the same day? Used to find
 // which other pending urgent requests lose the slot when one is approved.
