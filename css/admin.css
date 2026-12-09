@@ -89,6 +89,8 @@
 .kpi-body { display: flex; flex-direction: column; }
 .kpi-value { font-size: 1.6rem; font-weight: 800; color: var(--gray-800); line-height: 1.1; }
 .kpi-label { font-size: 0.82rem; color: var(--gray-600); margin-top: 2px; }
+.kpi-sub { font-size: 0.74rem; color: var(--pink-500); margin-top: 2px; }
+.kpi-sub:empty { display: none; }
 
 /* ── Sections ── */
 .admin-section {
@@ -139,8 +141,40 @@
 }
 .range-tab.sub.active { background: var(--pink-400); color: var(--white); box-shadow: var(--shadow-sm); }
 
+/* ── Month picker (charts section) ── */
+.month-nav {
+  display: flex; align-items: center; gap: 4px;
+  background: var(--pink-50); padding: 4px; border-radius: var(--radius-xl);
+}
+.month-nav-btn {
+  font-family: var(--font); cursor: pointer; border: none; background: transparent;
+  width: 32px; height: 32px; border-radius: 50%; font-size: 1.2rem; line-height: 1;
+  color: var(--pink-500); transition: all var(--transition);
+}
+.month-nav-btn:hover:not(:disabled) { background: var(--white); box-shadow: var(--shadow-sm); }
+.month-nav-btn:disabled { color: var(--gray-400); cursor: default; opacity: 0.5; }
+.month-nav-label { min-width: 104px; text-align: center; font-weight: 700; color: var(--gray-800); font-size: 0.92rem; }
+.month-nav-today {
+  font-family: var(--font); cursor: pointer; border: none; background: transparent;
+  color: var(--gray-600); font-weight: 600; font-size: 0.82rem;
+  padding: 6px 12px; border-radius: var(--radius-xl); transition: all var(--transition);
+}
+.month-nav-today.active { background: var(--white); color: var(--pink-500); box-shadow: var(--shadow-sm); }
+
+/* ── Selected month totals ── */
+.month-summary { display: grid; grid-template-columns: repeat(5, 1fr); gap: 12px; margin-bottom: 20px; }
+.ms-item {
+  display: flex; flex-direction: column; gap: 2px;
+  background: var(--pink-50); border-radius: var(--radius-md); padding: 12px 14px;
+}
+.ms-num { font-size: 1.2rem; font-weight: 800; color: var(--gray-800); }
+.ms-num.is-future { color: var(--pink-500); }
+.ms-label { font-size: 0.78rem; color: var(--gray-600); }
+
 /* ── Charts ── */
 .charts-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 22px; }
+.chart-card-wide { grid-column: 1 / -1; }
+.chart-hint { font-size: 0.78rem; font-weight: 500; color: var(--gray-400); }
 .chart-card {
   border: 1px solid var(--pink-100); border-radius: var(--radius-md);
   padding: 18px; background: var(--gray-50);
@@ -852,6 +886,7 @@
 @media (max-width: 900px) {
   .kpi-grid { grid-template-columns: 1fr 1fr; }
   .charts-grid { grid-template-columns: 1fr; }
+  .month-summary { grid-template-columns: repeat(3, 1fr); }
 }
 @media (max-width: 560px) {
   .kpi-grid { grid-template-columns: 1fr 1fr; gap: 12px; }
@@ -864,6 +899,8 @@
   .aac-actions { justify-content: flex-end; }
   .admin-main { padding: 20px 16px 60px; }
   .admin-section { padding: 18px; }
+  .month-summary { grid-template-columns: 1fr 1fr; gap: 8px; }
+  .ms-item:first-child { grid-column: 1 / -1; }
   /* On its own line at this width anyway (see .section-head's wrap), so it
      may as well use the full row instead of sitting shrunk on the right. */
   .appt-filters { width: 100%; gap: 5px; }

@@ -76,11 +76,11 @@
         </div>
         <div class="kpi-card">
           <div class="kpi-icon">💰</div>
-          <div class="kpi-body"><span class="kpi-value" id="kpi-revenue">—</span><span class="kpi-label">הכנסות (30 ימים)</span></div>
+          <div class="kpi-body"><span class="kpi-value" id="kpi-revenue">—</span><span class="kpi-label" id="kpi-revenue-label">הכנסות החודש</span><span class="kpi-sub" id="kpi-revenue-sub"></span></div>
         </div>
         <div class="kpi-card">
           <div class="kpi-icon">📈</div>
-          <div class="kpi-body"><span class="kpi-value" id="kpi-avg">—</span><span class="kpi-label">ממוצע ליום עבודה</span></div>
+          <div class="kpi-body"><span class="kpi-value" id="kpi-avg">—</span><span class="kpi-label">ממוצע ליום עבודה (החודש)</span></div>
         </div>
         <div class="kpi-card kpi-clickable" id="kpi-pending-card" role="button" tabindex="0">
           <div class="kpi-icon">🚨</div>
@@ -93,26 +93,36 @@
         <div class="section-head">
           <h2>נתונים וגרפים</h2>
           <div class="section-tools">
-            <div class="range-tabs" id="range-tabs">
-              <button class="range-tab" data-range="7">שבוע</button>
-              <button class="range-tab active" data-range="30">30 ימים</button>
-              <button class="range-tab" data-range="90">90 ימים</button>
-              <button class="range-tab" data-range="180">חצי שנה</button>
-              <button class="range-tab" data-range="365">שנה</button>
+            <div class="month-nav" id="month-nav">
+              <button class="month-nav-btn" id="month-prev" type="button" aria-label="לחודש הקודם">›</button>
+              <span class="month-nav-label" id="month-label" aria-live="polite">—</span>
+              <button class="month-nav-btn" id="month-next" type="button" aria-label="לחודש הבא">‹</button>
+              <button class="month-nav-today" id="month-today" type="button">החודש</button>
             </div>
             <button class="admin-btn ghost" id="export-xlsx" title="הורדת קובץ אקסל עם ההכנסות והתורים">
               <span aria-hidden="true">📊</span> ייצוא לאקסל
             </button>
           </div>
         </div>
+        <div class="month-summary" id="month-summary">
+          <div class="ms-item"><span class="ms-num" id="ms-total">—</span><span class="ms-label">סה״כ הכנסות בחודש</span></div>
+          <div class="ms-item"><span class="ms-num" id="ms-done">—</span><span class="ms-label">כבר בוצעו</span></div>
+          <div class="ms-item"><span class="ms-num is-future" id="ms-future">—</span><span class="ms-label">צפויות (תורים עתידיים)</span></div>
+          <div class="ms-item"><span class="ms-num" id="ms-appts">—</span><span class="ms-label">תורים</span></div>
+          <div class="ms-item"><span class="ms-num" id="ms-avg">—</span><span class="ms-label">ממוצע ליום עבודה</span></div>
+        </div>
         <div class="charts-grid">
           <div class="chart-card">
-            <h3>הכנסות לכל יום עבודה</h3>
+            <h3>הכנסות לפי יום בחודש</h3>
             <div class="chart-wrap"><canvas id="chart-revenue"></canvas></div>
           </div>
           <div class="chart-card">
-            <h3>לקוחות לכל יום עבודה</h3>
+            <h3>לקוחות לפי יום בחודש</h3>
             <div class="chart-wrap"><canvas id="chart-clients"></canvas></div>
+          </div>
+          <div class="chart-card chart-card-wide">
+            <h3>הכנסות לפי חודש <span class="chart-hint">· לחיצה על חודש תציג אותו</span></h3>
+            <div class="chart-wrap"><canvas id="chart-monthly"></canvas></div>
           </div>
         </div>
       </section>

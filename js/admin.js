@@ -315,7 +315,7 @@ const dash = {
   tcEditing: false,    // treatment catalogue edit mode
   reviews: [],         // raw rows from the `reviews` table (client reviews, newest edit first)
   waitlist: [],        // active ('waiting') rows from the `waitlist` table
-  chartRange: 30,
+  chartMonth: null,  // 'YYYY-MM' shown in the charts section; null → this month
   apptFilter: 'upcoming',   // 'upcoming' | 'pending' | 'done' | 'all' | 'cancelled'
   apptWindow: 'all',        // upcoming time window: 'all' | '24h' | 'week' | 'month'
   charts: {},         // Chart.js instances
@@ -1140,82 +1140,215 @@ async function deleteReview(id) {
   renderReviewsAdmin();
 }
 
+// ─── Calendar-month revenue ───────────────────────────────────────────────────
+// Every revenue figure on the dashboard (the KPI card, the month summary, the
+// charts, the Excel export) is counted per calendar month — from the 1st to
+// the month's last day — and includes the appointments still ahead in it.
+// "Done" is money from appointments whose time has already gone by; "future"
+// is money from booked appointments still to come, so the month's total moves
+// as clients book, cancel or reschedule.
+const monthKey = dateStr => dateStr.slice(0, 7);                 // 'YYYY-MM'
+const currentMonthKey = () => monthKey(todayStr());
+function shiftMonth(key, delta) {
+  const [y, m] = key.split('-').map(Number);
+  const d = new Date(y, m - 1 + delta, 1);
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}`;
+}
+function daysInMonth(key) {
+  const [y, m] = key.split('-').map(Number);
+  return new Date(y, m, 0).getDate();
+}
+function monthLabel(key) {
+  const [y, m] = key.split('-').map(Number);
+  return `${HE_MONTHS[m - 1]} ${y}`;
+}
+function monthShortLabel(key) {
+  const [y, m] = key.split('-').map(Number);
+  return `${HE_MONTHS[m - 1]} ${String(y).slice(2)}'`;
+}
+
+// Totals of one calendar month, split into done and still-to-come.
+function monthStats(key) {
+  const appts = dash.appointments.filter(a => isCountedAppt(a) && monthKey(a.date) === key);
+  let done = 0, future = 0;
+  appts.forEach(a => {
+    const price = Number(a.total_price || 0);
+    if (isPastAppt(a)) done += price; else future += price;
+  });
+  const days = new Set(appts.map(a => a.date)).size;
+  const total = done + future;
+  return {
+    key, appts: appts.length, days, done, future, total,
+    avgPerDay: days ? total / days : 0,
+    avgPerAppt: appts.length ? total / appts.length : 0,
+  };
+}
+
+// First and last month holding any counted appointment (null when none).
+function dataMonthBounds() {
+  const keys = dash.appointments.filter(isCountedAppt).map(a => monthKey(a.date)).sort();
+  return keys.length ? { first: keys[0], last: keys[keys.length - 1] } : null;
+}
+
+// The month picker may go from the first month with data up to the later of
+// this month and the last month with bookings already in it.
+function monthNavBounds() {
+  const cur = currentMonthKey();
+  const b = dataMonthBounds();
+  if (!b) return { min: cur, max: cur };
+  return { min: b.first < cur ? b.first : cur, max: b.last > cur ? b.last : cur };
+}
+
 // ─── KPI cards ────────────────────────────────────────────────────────────────
 function renderKPIs() {
   const today = todayStr();
   const active = dash.appointments.filter(isCountedAppt);
 
   const upcoming = active.filter(a => a.date >= today).length;
-
-  const since = dateStrOffset(-30);
-  const last30 = active.filter(a => a.date >= since && a.date <= today);
-  const revenue30 = last30.reduce((s, a) => s + Number(a.total_price || 0), 0);
-  const workingDays = new Set(last30.map(a => a.date)).size;
-  const avgPerDay = workingDays ? revenue30 / workingDays : 0;
-
+  const month = monthStats(currentMonthKey());
   const pending = dash.appointments.filter(a => a.status === 'pending_urgent_approval' && !isPastAppt(a)).length;
 
   document.getElementById('kpi-clients').textContent = dash.clientsCount;
   document.getElementById('kpi-upcoming').textContent = upcoming;
-  document.getElementById('kpi-revenue').textContent = ils(revenue30);
-  document.getElementById('kpi-avg').textContent = ils(avgPerDay);
+  document.getElementById('kpi-revenue').textContent = ils(month.total);
+  document.getElementById('kpi-revenue-label').textContent = `הכנסות ${monthLabel(month.key)}`;
+  document.getElementById('kpi-revenue-sub').textContent = month.future ? `מתוכן ${ils(month.future)} צפויות` : '';
+  document.getElementById('kpi-avg').textContent = ils(month.avgPerDay);
   document.getElementById('kpi-pending').textContent = pending;
 }
 
 // ─── Charts ───────────────────────────────────────────────────────────────────
-// Aggregate active appointments by date inside the selected window.
-function aggregateByDay(range) {
-  const from = dateStrOffset(-range);
-  const to = dateStrOffset(range);
-  const map = new Map(); // date -> { revenue, clients }
+// One entry per day of the month (1st → last day), split into done / future.
+function aggregateMonthByDay(key) {
+  const n = daysInMonth(key);
+  const done = Array(n).fill(0), future = Array(n).fill(0);
+  const doneClients = Array(n).fill(0), futureClients = Array(n).fill(0);
   dash.appointments
-    .filter(a => isCountedAppt(a) && a.date >= from && a.date <= to)
+    .filter(a => isCountedAppt(a) && monthKey(a.date) === key)
     .forEach(a => {
-      const e = map.get(a.date) || { revenue: 0, clients: 0 };
-      e.revenue += Number(a.total_price || 0);
-      e.clients += 1;
-      map.set(a.date, e);
+      const i = Number(a.date.slice(8, 10)) - 1;
+      const price = Number(a.total_price || 0);
+      if (isPastAppt(a)) { done[i] += price; doneClients[i] += 1; }
+      else { future[i] += price; futureClients[i] += 1; }
     });
-  const dates = [...map.keys()].sort();
   return {
-    labels: dates.map(d => fmtDate(d).slice(0, 5)), // dd/mm
-    revenue: dates.map(d => map.get(d).revenue),
-    clients: dates.map(d => map.get(d).clients),
-    empty: dates.length === 0,
+    dates: Array.from({ length: n }, (_, i) => `${key}-${pad(i + 1)}`),
+    labels: Array.from({ length: n }, (_, i) => String(i + 1)),
+    done, future, doneClients, futureClients,
+    empty: done.every(v => !v) && future.every(v => !v) && doneClients.every(v => !v) && futureClients.every(v => !v),
   };
 }
 
-function renderCharts() {
-  const agg = aggregateByDay(dash.chartRange);
-  const pink = '#e85880', pinkSoft = 'rgba(232,88,128,0.18)', gold = '#c9966c';
+// The months shown in the monthly chart: a year back from the latest month
+// with data (or this month), stretched back further if an older month is picked.
+function monthlyChartKeys() {
+  const { max } = monthNavBounds();
+  let start = shiftMonth(max, -11);
+  if (dash.chartMonth < start) start = dash.chartMonth;
+  const keys = [];
+  for (let k = start; k <= max; k = shiftMonth(k, 1)) keys.push(k);
+  return keys;
+}
 
+function renderMonthNav() {
+  const { min, max } = monthNavBounds();
+  document.getElementById('month-label').textContent = monthLabel(dash.chartMonth);
+  document.getElementById('month-prev').disabled = dash.chartMonth <= min;
+  document.getElementById('month-next').disabled = dash.chartMonth >= max;
+  document.getElementById('month-today').classList.toggle('active', dash.chartMonth === currentMonthKey());
+}
+
+function renderMonthSummary(s) {
+  document.getElementById('ms-total').textContent = ils(s.total);
+  document.getElementById('ms-done').textContent = ils(s.done);
+  document.getElementById('ms-future').textContent = ils(s.future);
+  document.getElementById('ms-appts').textContent = s.appts;
+  document.getElementById('ms-avg').textContent = ils(s.avgPerDay);
+}
+
+function setChartMonth(key) {
+  const { min, max } = monthNavBounds();
+  dash.chartMonth = key < min ? min : key > max ? max : key;
+  renderCharts();
+}
+
+function renderCharts() {
+  const { min, max } = monthNavBounds();
+  if (!dash.chartMonth) dash.chartMonth = currentMonthKey();
+  if (dash.chartMonth < min) dash.chartMonth = min;
+  if (dash.chartMonth > max) dash.chartMonth = max;
+
+  renderMonthNav();
+  renderMonthSummary(monthStats(dash.chartMonth));
+
+  const agg = aggregateMonthByDay(dash.chartMonth);
+  const pink = '#e85880', pinkSoft = 'rgba(232,88,128,0.55)', pinkFuture = 'rgba(232,88,128,0.16)';
+  const gold = '#c9966c', goldSoft = 'rgba(201,150,108,0.55)', goldFuture = 'rgba(201,150,108,0.16)';
+
+  const tooltip = {
+    backgroundColor: '#fff', titleColor: '#333', bodyColor: '#555',
+    borderColor: pink, borderWidth: 1, padding: 10,
+    titleFont: { family: 'Heebo' }, bodyFont: { family: 'Heebo' },
+  };
   const baseOpts = {
     responsive: true, maintainAspectRatio: false,
     plugins: {
-      legend: { display: false },
-      tooltip: {
-        backgroundColor: '#fff', titleColor: '#333', bodyColor: '#555',
-        borderColor: pink, borderWidth: 1, padding: 10,
-        titleFont: { family: 'Heebo' }, bodyFont: { family: 'Heebo' },
-      },
+      legend: { display: true, position: 'bottom', labels: { font: { family: 'Heebo', size: 12 }, color: '#757575', boxWidth: 12, usePointStyle: true } },
+      tooltip,
     },
     scales: {
-      x: { grid: { display: false }, ticks: { font: { family: 'Heebo', size: 11 }, color: '#9e9e9e' } },
-      y: { beginAtZero: true, grid: { color: 'rgba(0,0,0,0.05)' }, ticks: { font: { family: 'Heebo' }, color: '#9e9e9e', precision: 0 } },
+      x: { stacked: true, grid: { display: false }, ticks: { font: { family: 'Heebo', size: 11 }, color: '#9e9e9e', autoSkip: false, maxRotation: 0 } },
+      y: { stacked: true, beginAtZero: true, grid: { color: 'rgba(0,0,0,0.05)' }, ticks: { font: { family: 'Heebo' }, color: '#9e9e9e', precision: 0 } },
     },
   };
+  // Day-of-month axis: show every day when there is room, otherwise every other one.
+  const dayTicks = { ...baseOpts.scales.x.ticks, callback: (v, i) => (window.innerWidth < 700 && i % 2 ? '' : agg.labels[i]) };
+  const dayTitle = items => { const d = agg.dates[items[0].dataIndex]; return `${dowLabel(d)} ${fmtDate(d)}`; };
+  const bar = { borderWidth: 1.5, borderRadius: 6, maxBarThickness: 26 };
 
   drawChart('chart-revenue', {
     type: 'bar',
-    data: { labels: agg.labels, datasets: [{ label: 'הכנסות', data: agg.revenue, backgroundColor: pinkSoft, borderColor: pink, borderWidth: 1.5, borderRadius: 8, maxBarThickness: 38 }] },
-    options: { ...baseOpts, plugins: { ...baseOpts.plugins, tooltip: { ...baseOpts.plugins.tooltip, callbacks: { label: c => ` ${ils(c.parsed.y)}` } } } },
+    data: { labels: agg.labels, datasets: [
+      { label: 'בוצע', data: agg.done, backgroundColor: pinkSoft, borderColor: pink, ...bar },
+      { label: 'צפוי', data: agg.future, backgroundColor: pinkFuture, borderColor: pink, borderDash: [4, 3], ...bar },
+    ] },
+    options: { ...baseOpts,
+      scales: { ...baseOpts.scales, x: { ...baseOpts.scales.x, ticks: dayTicks } },
+      plugins: { ...baseOpts.plugins, tooltip: { ...tooltip, filter: c => c.parsed.y > 0, callbacks: { title: dayTitle, label: c => ` ${c.dataset.label}: ${ils(c.parsed.y)}` } } } },
   }, agg.empty);
 
   drawChart('chart-clients', {
     type: 'bar',
-    data: { labels: agg.labels, datasets: [{ label: 'לקוחות', data: agg.clients, backgroundColor: 'rgba(201,150,108,0.18)', borderColor: gold, borderWidth: 1.5, borderRadius: 8, maxBarThickness: 38 }] },
-    options: { ...baseOpts, plugins: { ...baseOpts.plugins, tooltip: { ...baseOpts.plugins.tooltip, callbacks: { label: c => ` ${c.parsed.y} לקוחות` } } } },
+    data: { labels: agg.labels, datasets: [
+      { label: 'בוצע', data: agg.doneClients, backgroundColor: goldSoft, borderColor: gold, ...bar },
+      { label: 'צפוי', data: agg.futureClients, backgroundColor: goldFuture, borderColor: gold, ...bar },
+    ] },
+    options: { ...baseOpts,
+      scales: { ...baseOpts.scales, x: { ...baseOpts.scales.x, ticks: dayTicks } },
+      plugins: { ...baseOpts.plugins, tooltip: { ...tooltip, borderColor: gold, filter: c => c.parsed.y > 0, callbacks: { title: dayTitle, label: c => ` ${c.dataset.label}: ${c.parsed.y} לקוחות` } } } },
   }, agg.empty);
+
+  // Month by month — the selected month's bars are drawn stronger.
+  const keys = monthlyChartKeys();
+  const stats = keys.map(monthStats);
+  const sel = keys.indexOf(dash.chartMonth);
+  const shade = (strong, faint) => keys.map((_, i) => (i === sel ? strong : faint));
+  drawChart('chart-monthly', {
+    type: 'bar',
+    data: { labels: keys.map(monthShortLabel), datasets: [
+      { label: 'בוצע', data: stats.map(s => s.done), backgroundColor: shade(pink, pinkSoft), borderColor: pink, ...bar, maxBarThickness: 44 },
+      { label: 'צפוי', data: stats.map(s => s.future), backgroundColor: shade('rgba(232,88,128,0.35)', pinkFuture), borderColor: pink, ...bar, maxBarThickness: 44 },
+    ] },
+    options: { ...baseOpts,
+      scales: { ...baseOpts.scales, x: { ...baseOpts.scales.x, ticks: { ...baseOpts.scales.x.ticks, autoSkip: true } } },
+      onClick: (_, els) => { if (els.length) setChartMonth(keys[els[0].index]); },
+      onHover: (e, els) => { e.native.target.style.cursor = els.length ? 'pointer' : 'default'; },
+      plugins: { ...baseOpts.plugins, tooltip: { ...tooltip, callbacks: {
+        title: items => monthLabel(keys[items[0].dataIndex]),
+        label: c => ` ${c.dataset.label}: ${ils(c.parsed.y)}`,
+        footer: items => `סה״כ: ${ils(stats[items[0].dataIndex].total)}`,
+      } } } },
+  }, stats.every(s => !s.total));
 }
 
 function drawChart(canvasId, config, empty) {
@@ -1239,107 +1372,103 @@ function drawChart(canvasId, config, empty) {
   dash.charts[canvasId] = new Chart(canvas.getContext('2d'), config);
 }
 
-// ─── Excel export ─────────────────────────────────────────────────────────────
-// The workbook mirrors everything at the top of the dashboard: the KPI cards,
-// both charts, and the appointments behind them. Every time window offered by
-// the range tabs (week, 30 days, …) is carried into each sheet where it means
-// something — as its own summary row, and as a "טווח" column that lets Moriya
-// filter the day/appointment sheets down to any of those same windows.
-
-// The range tabs in admin.html are the single source of truth for the windows,
-// so renaming or adding a tab there flows straight into the workbook.
-const FALLBACK_RANGES = [
-  { days: 7, label: 'שבוע' }, { days: 30, label: '30 ימים' }, { days: 90, label: '90 ימים' },
-  { days: 180, label: 'חצי שנה' }, { days: 365, label: 'שנה' },
-];
-
-function rangeOptions() {
-  const tabs = [...document.querySelectorAll('#range-tabs .range-tab')]
-    .map(t => ({ days: Number(t.dataset.range), label: t.textContent.trim() }))
-    .filter(r => r.days > 0 && r.label)
-    .sort((a, b) => a.days - b.days);
-  return tabs.length ? tabs : FALLBACK_RANGES;
-}
-
-// Charts span today ± range, so the export uses the very same window.
-function rangeWindow(days) {
-  return { from: dateStrOffset(-days), to: dateStrOffset(days) };
-}
-
-// The narrowest window containing this date. Every wider window contains it too,
-// so a single column is enough to filter the sheet by any of the tabs.
-function rangeLabelFor(dateStr, ranges) {
-  for (const r of ranges) {
-    const w = rangeWindow(r.days);
-    if (dateStr >= w.from && dateStr <= w.to) return r.label;
+// Bookings made by clients don't pass through this page, so the figures are
+// re-read when Moriya comes back to the tab and every couple of minutes while
+// it is open — a new, cancelled or moved booking shows up in the month's total.
+const STATS_REFRESH_MS = 2 * 60 * 1000;
+let statsRefreshing = false;
+async function refreshStats() {
+  if (statsRefreshing || document.hidden) return;
+  statsRefreshing = true;
+  try {
+    await loadAppointments();
+    renderKPIs();
+    renderCharts();
+  } finally {
+    statsRefreshing = false;
   }
-  return 'מחוץ לטווח';
+}
+function wireStatsRefresh() {
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshStats(); });
+  setInterval(refreshStats, STATS_REFRESH_MS);
 }
 
-// Sheet 1, top block – the four KPI cards, computed exactly like renderKPIs().
+// ─── Excel export ─────────────────────────────────────────────────────────────
+// The workbook mirrors the dashboard: the KPI cards, the month-by-month totals
+// behind the charts, every working day, and every appointment. Like the
+// dashboard it counts by calendar month and includes appointments still to
+// come, each split into done / expected so the two never get mixed up.
+
+// Every month from the first with data to the last (this month at least).
+function exportMonthKeys() {
+  const { min, max } = monthNavBounds();
+  const keys = [];
+  for (let k = min; k <= max; k = shiftMonth(k, 1)) keys.push(k);
+  return keys;
+}
+
+// Sheet 1, top block – the KPI cards, computed exactly like renderKPIs().
 function exportKpiRows() {
   const today = todayStr();
   const active = dash.appointments.filter(isCountedAppt);
-  const last30 = active.filter(a => a.date >= dateStrOffset(-30) && a.date <= today);
-  const revenue30 = last30.reduce((s, a) => s + Number(a.total_price || 0), 0);
-  const workingDays = new Set(last30.map(a => a.date)).size;
+  const month = monthStats(currentMonthKey());
   return [
     { 'מדד': 'לקוחות רשומות', 'ערך': dash.clientsCount },
     { 'מדד': 'תורים עתידיים', 'ערך': active.filter(a => a.date >= today).length },
-    { 'מדד': 'הכנסות (30 ימים אחרונים) ₪', 'ערך': revenue30 },
-    { 'מדד': 'ממוצע ליום עבודה ₪', 'ערך': workingDays ? Math.round(revenue30 / workingDays) : 0 },
+    { 'מדד': `הכנסות ${monthLabel(month.key)} (כולל צפויות) ₪`, 'ערך': month.total },
+    { 'מדד': `מתוכן צפויות ₪`, 'ערך': month.future },
+    { 'מדד': 'ממוצע ליום עבודה (החודש) ₪', 'ערך': Math.round(month.avgPerDay) },
   ];
 }
 
-// Sheet 1, bottom block – one row per range tab, so all the windows sit
-// side by side instead of only the one currently selected on screen.
-function exportRangeRows(ranges) {
-  const active = dash.appointments.filter(isCountedAppt);
-  return ranges.map(r => {
-    const w = rangeWindow(r.days);
-    const inRange = active.filter(a => a.date >= w.from && a.date <= w.to);
-    const revenue = inRange.reduce((s, a) => s + Number(a.total_price || 0), 0);
-    const days = new Set(inRange.map(a => a.date)).size;
+// Sheet 1, bottom block – one row per calendar month, newest first.
+function exportMonthRows() {
+  return exportMonthKeys().reverse().map(monthStats).map(s => ({
+    'חודש': monthLabel(s.key),
+    'ימי עבודה': s.days,
+    'תורים': s.appts,
+    'סה"כ הכנסות ₪': s.total,
+    'בוצע ₪': s.done,
+    'צפוי ₪': s.future,
+    'ממוצע ליום עבודה ₪': Math.round(s.avgPerDay),
+    'ממוצע לתור ₪': Math.round(s.avgPerAppt),
+  }));
+}
+
+// Sheet 2 – one row per working day, the numbers plotted in the daily charts.
+function exportDayRows() {
+  const map = new Map(); // date -> { done, future, clients }
+  dash.appointments
+    .filter(isCountedAppt)
+    .forEach(a => {
+      const e = map.get(a.date) || { done: 0, future: 0, clients: 0 };
+      const price = Number(a.total_price || 0);
+      if (isPastAppt(a)) e.done += price; else e.future += price;
+      e.clients += 1;
+      map.set(a.date, e);
+    });
+  return [...map.keys()].sort().map(d => {
+    const e = map.get(d);
     return {
-      'טווח': r.label,
-      'מתאריך': fmtDate(w.from),
-      'עד תאריך': fmtDate(w.to),
-      'ימי עבודה': days,
-      'תורים': inRange.length,
-      'סה"כ הכנסות ₪': revenue,
-      'ממוצע ליום עבודה ₪': days ? Math.round(revenue / days) : 0,
-      'ממוצע לתור ₪': inRange.length ? Math.round(revenue / inRange.length) : 0,
+      'חודש': monthLabel(monthKey(d)),
+      'תאריך': fmtDate(d),
+      'יום בשבוע': dowLabel(d),
+      'לקוחות': e.clients,
+      'הכנסות ₪': e.done + e.future,
+      'בוצע ₪': e.done,
+      'צפוי ₪': e.future,
     };
   });
 }
 
-// Sheet 2 – the numbers plotted in the two charts, one row per working day.
-function exportDayRows(ranges) {
-  const map = new Map(); // date -> { revenue, clients }
-  dash.appointments
-    .filter(isCountedAppt)
-    .forEach(a => {
-      const e = map.get(a.date) || { revenue: 0, clients: 0 };
-      e.revenue += Number(a.total_price || 0);
-      e.clients += 1;
-      map.set(a.date, e);
-    });
-  return [...map.keys()].sort().map(d => ({
-    'תאריך': fmtDate(d),
-    'יום בשבוע': dowLabel(d),
-    'לקוחות': map.get(d).clients,
-    'הכנסות ₪': map.get(d).revenue,
-    'טווח': rangeLabelFor(d, ranges),
-  }));
-}
-
 // Sheet 3 – every appointment on record, cancelled ones included and marked,
 // so nothing is lost even though the aggregates above leave them out.
-function exportApptRows(ranges) {
+function exportApptRows() {
   return dash.appointments
     .slice()
     .sort((a, b) => (a.date + a.start_time).localeCompare(b.date + b.start_time))
     .map(a => ({
+      'חודש': monthLabel(monthKey(a.date)),
       'תאריך': fmtDate(a.date),
       'יום בשבוע': dowLabel(a.date),
       'שעה': (a.start_time || '').slice(0, 5),
@@ -1351,7 +1480,6 @@ function exportApptRows(ranges) {
       'סטטוס': STATUS_HE[effectiveStatus(a)] || a.status,
       'הערות': a.notes || '',
       'נקבע בתאריך': a.created_at ? fmtDate(String(a.created_at).slice(0, 10)) : '',
-      'טווח': rangeLabelFor(a.date, ranges),
     }));
 }
 
@@ -1367,7 +1495,6 @@ function exportToExcel() {
     return;
   }
 
-  const ranges = rangeOptions();
   const wb = XLSX.utils.book_new();
   // Open the workbook right-to-left, like the dashboard itself.
   wb.Workbook = { Views: [{ RTL: true }] };
@@ -1376,24 +1503,25 @@ function exportToExcel() {
   const summary = XLSX.utils.aoa_to_sheet([
     ['Moriya Nails · דוח הכנסות ותורים'],
     [`הופק בתאריך: ${fmtDate(todayStr())}`],
+    ['ההכנסות מחושבות לפי חודש קלנדרי (מה-1 ועד סוף החודש) וכוללות תורים עתידיים שכבר נקבעו ("צפוי").'],
     ['תורים שבוטלו אינם נספרים בסיכומים, ומופיעים בגיליון "פירוט תורים" עם הסטטוס שלהם.'],
     [''],
     ['מדדים ראשיים (כמו בראש מסך הניהול)'],
   ]);
   XLSX.utils.sheet_add_json(summary, exportKpiRows(), { origin: -1 });
-  XLSX.utils.sheet_add_aoa(summary, [[''], ['לפי טווח זמן (כמו בגרפים)']], { origin: -1 });
-  XLSX.utils.sheet_add_json(summary, exportRangeRows(ranges), { origin: -1 });
-  summary['!cols'] = colWidths([30, 14, 14, 12, 10, 16, 20, 14]);
+  XLSX.utils.sheet_add_aoa(summary, [[''], ['לפי חודש (כמו בגרפים)']], { origin: -1 });
+  XLSX.utils.sheet_add_json(summary, exportMonthRows(), { origin: -1 });
+  summary['!cols'] = colWidths([34, 12, 10, 16, 12, 12, 20, 14]);
   XLSX.utils.book_append_sheet(wb, summary, 'סיכום');
 
   // ── Sheet 2: per working day (the chart data) ──
-  const days = XLSX.utils.json_to_sheet(exportDayRows(ranges));
-  days['!cols'] = colWidths([14, 12, 10, 14, 12]);
+  const days = XLSX.utils.json_to_sheet(exportDayRows());
+  days['!cols'] = colWidths([14, 14, 12, 10, 14, 12, 12]);
   XLSX.utils.book_append_sheet(wb, days, 'לפי יום עבודה');
 
   // ── Sheet 3: appointment by appointment ──
-  const appts = XLSX.utils.json_to_sheet(exportApptRows(ranges));
-  appts['!cols'] = colWidths([14, 12, 8, 20, 15, 34, 12, 12, 12, 28, 14, 12]);
+  const appts = XLSX.utils.json_to_sheet(exportApptRows());
+  appts['!cols'] = colWidths([14, 14, 12, 8, 20, 15, 34, 12, 12, 12, 28, 14]);
   XLSX.utils.book_append_sheet(wb, appts, 'פירוט תורים');
 
   XLSX.writeFile(wb, `moriya-nails-report-${todayStr()}.xlsx`);
@@ -3427,14 +3555,10 @@ async function saveServiceEdit() {
 
 // ─── Controls (range tabs, filters, modal) ────────────────────────────────────
 function wireControls() {
-  document.querySelectorAll('#range-tabs .range-tab').forEach(tab => {
-    tab.addEventListener('click', () => {
-      document.querySelectorAll('#range-tabs .range-tab').forEach(t => t.classList.remove('active'));
-      tab.classList.add('active');
-      dash.chartRange = Number(tab.dataset.range);
-      renderCharts();
-    });
-  });
+  document.getElementById('month-prev').addEventListener('click', () => setChartMonth(shiftMonth(dash.chartMonth, -1)));
+  document.getElementById('month-next').addEventListener('click', () => setChartMonth(shiftMonth(dash.chartMonth, 1)));
+  document.getElementById('month-today').addEventListener('click', () => setChartMonth(currentMonthKey()));
+  wireStatsRefresh();
 
   const exportBtn = document.getElementById('export-xlsx');
   if (exportBtn) exportBtn.addEventListener('click', exportToExcel);
