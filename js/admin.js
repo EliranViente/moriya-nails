@@ -1169,7 +1169,7 @@ function monthShortLabel(key) {
 
 // Totals of one calendar month, split into done and still-to-come.
 function monthStats(key) {
-  const appts = dash.appointments.filter(a => isCountedAppt(a) && monthKey(a.date) === key);
+  const appts = dash.appointments.filter(a => isRevenueAppt(a) && monthKey(a.date) === key);
   let done = 0, future = 0;
   appts.forEach(a => {
     const price = Number(a.total_price || 0);
@@ -1186,7 +1186,7 @@ function monthStats(key) {
 
 // First and last month holding any counted appointment (null when none).
 function dataMonthBounds() {
-  const keys = dash.appointments.filter(isCountedAppt).map(a => monthKey(a.date)).sort();
+  const keys = dash.appointments.filter(isRevenueAppt).map(a => monthKey(a.date)).sort();
   return keys.length ? { first: keys[0], last: keys[keys.length - 1] } : null;
 }
 
@@ -1224,7 +1224,7 @@ function aggregateMonthByDay(key) {
   const done = Array(n).fill(0), future = Array(n).fill(0);
   const doneClients = Array(n).fill(0), futureClients = Array(n).fill(0);
   dash.appointments
-    .filter(a => isCountedAppt(a) && monthKey(a.date) === key)
+    .filter(a => isRevenueAppt(a) && monthKey(a.date) === key)
     .forEach(a => {
       const i = Number(a.date.slice(8, 10)) - 1;
       const price = Number(a.total_price || 0);
@@ -1439,7 +1439,7 @@ function exportMonthRows() {
 function exportDayRows() {
   const map = new Map(); // date -> { done, future, clients }
   dash.appointments
-    .filter(isCountedAppt)
+    .filter(isRevenueAppt)
     .forEach(a => {
       const e = map.get(a.date) || { done: 0, future: 0, clients: 0 };
       const price = Number(a.total_price || 0);
@@ -1504,7 +1504,7 @@ function exportToExcel() {
     ['Moriya Nails · דוח הכנסות ותורים'],
     [`הופק בתאריך: ${fmtDate(todayStr())}`],
     ['ההכנסות מחושבות לפי חודש קלנדרי (מה-1 ועד סוף החודש) וכוללות תורים עתידיים שכבר נקבעו ("צפוי").'],
-    ['תורים שבוטלו אינם נספרים בסיכומים, ומופיעים בגיליון "פירוט תורים" עם הסטטוס שלהם.'],
+    ['תורים שבוטלו ותורים שהלקוחה לא הגיעה אליהם אינם נספרים בסיכומים, ומופיעים בגיליון "פירוט תורים" עם הסטטוס שלהם.'],
     [''],
     ['מדדים ראשיים (כמו בראש מסך הניהול)'],
   ]);
@@ -2151,6 +2151,10 @@ const occupiesSlot = a => a.status !== 'cancelled' && a.status !== 'rejected';
 // A real, counted appointment for revenue/KPI/stat purposes — also excludes
 // an urgent request that isn't (or wasn't) actually approved.
 const isCountedAppt = a => occupiesSlot(a) && a.status !== 'pending_urgent_approval';
+
+// Brings in money: a counted appointment the client actually came to. A
+// no-show is left out of every revenue figure (and the clients-per-day chart).
+const isRevenueAppt = a => isCountedAppt(a) && a.status !== 'no_show';
 
 // Do two appointments occupy overlapping time on the same day? Used to find
 // which other pending urgent requests lose the slot when one is approved.
