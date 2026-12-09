@@ -203,6 +203,13 @@ create index if not exists idx_appointments_user on public.appointments(user_id)
 alter table public.appointments add column if not exists cancelled_at timestamptz;
 alter table public.appointments add column if not exists cancelled_by text;
 
+-- NO_SHOW_AT – when Moriya marked a past appointment 'no_show' (the client
+-- neither came nor cancelled in time). The client then owes its full price at
+-- her next appointment: js/no-show.js works out which appointment carries the
+-- fee — her earliest standing one that starts after this moment — so nothing
+-- else is written at booking time. Cleared when Moriya undoes the mark.
+alter table public.appointments add column if not exists no_show_at timestamptz;
+
 create or replace function public.appointments_set_cancelled_at()
 returns trigger
 language plpgsql

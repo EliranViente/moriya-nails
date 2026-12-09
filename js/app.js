@@ -26,6 +26,12 @@ const state = {
   clientName:  '',
   clientPhone: '',
   clientNotes: '',
+
+  // Past appointments she neither came to nor cancelled in time, whose full
+  // price is owed with this booking (see js/no-show.js). Filled on the way
+  // into step 3; it is never part of totalPrice, which stays this booking's own.
+  noShows:   [],
+  noShowFee: 0,
 };
 
 // When set, the booking date/time step reschedules this existing appointment
@@ -1529,8 +1535,54 @@ document.getElementById('back-step1')?.addEventListener('click', () => {
   // Back to whichever page led into the calendar.
   showStep(canBookFeetGel() ? calendarReturnStep : 1);
 });
-document.getElementById('go-step3')?.addEventListener('click', () => {
+// Her own appointments, read fresh, to see whether a no-show fee is still
+// owed — one Moriya marked that no later appointment of hers carries yet.
+// A failed read leaves the booking as it was rather than blocking it.
+async function loadOwedNoShows() {
+  if (!canBook() || MoriyaAuth.isAdmin() || !window.MoriyaNoShow) return [];
+  const { data, error } = await MoriyaAuth.sb
+    .from('appointments')
+    .select('id, user_id, date, start_time, duration_min, status, total_price, no_show_at')
+    .eq('user_id', MoriyaAuth.user.id);
+  if (error) { console.warn('No-show check failed:', error.message); return []; }
+  return MoriyaNoShow.allocate(data || []).unassigned;
+}
+
+// The notice she reads before the summary that includes the fee — once per
+// visit for the same missed appointments, so going back and forth between the
+// steps doesn't keep raising it.
+let noShowNoticeShownFor = '';
+async function confirmNoShowNotice(noShows) {
+  const key = noShows.map(a => a.id).sort().join(',');
+  if (key === noShowNoticeShownFor) return true;
+  const last  = noShows.reduce((x, y) => (`${y.date}${y.start_time}` > `${x.date}${x.start_time}` ? y : x));
+  const [Y, M, D] = last.date.split('-');
+  const name  = escHtml((MoriyaAuth.displayName() || '').split(' ')[0]);
+  const fee   = MoriyaNoShow.sumFees(noShows);
+  const which = noShows.length > 1 ? 'לתורים שקבעת' : 'לתור האחרון שלך';
+  const html = `
+    <p class="noshow-msg">היי${name ? ' ' + name : ''},<br/>
+    שמתי לב שלא הגעת ${which} ב-${D}/${M}/${Y}, ולא ביטלת אותו לפחות 48 שעות מראש כפי שמופיע בנהלים.<br/>
+    לכן יש לשלם את מלוא מחיר התור שהוחמץ (${fee} ₪).<br/>
+    במסך הסיכום יופיע הסכום הכולל – התור הקודם יחד עם התור שאת קובעת עכשיו.<br/>
+    תודה על ההבנה ❤️ מוריה</p>`;
+  const ok = await confirmDialog({
+    icon: '💗', title: 'לפני שממשיכים', html,
+    confirmText: 'הבנתי, להמשך', cancelText: 'חזרה', tone: 'default'
+  });
+  if (ok) noShowNoticeShownFor = key;
+  return ok;
+}
+
+document.getElementById('go-step3')?.addEventListener('click', async () => {
   if (editingAppointment) { updateAppointment(); return; }   // reschedule flow
+  const btn = document.getElementById('go-step3');
+  if (btn) btn.disabled = true;
+  const noShows = await loadOwedNoShows();
+  if (btn) btn.disabled = false;
+  if (noShows.length && !(await confirmNoShowNotice(noShows))) return;
+  state.noShows   = noShows;
+  state.noShowFee = window.MoriyaNoShow ? MoriyaNoShow.sumFees(noShows) : 0;
   showStep(3);
   renderOrderSummary();
   prefillUserDetails();
@@ -1567,8 +1619,21 @@ function renderOrderSummary() {
     ${baseRow}
     ${addonRows}
     <div class="summary-item total"><span>⏱ זמן כולל: ${state.totalTime} דקות</span><span>${state.totalPrice} ₪</span></div>
+    ${noShowSummaryRows()}
     ${decoNote}
   `;
+}
+
+// The fee for missed appointments, as its own lines under this booking's
+// total, then what she pays at the appointment altogether.
+function noShowSummaryRows() {
+  if (!state.noShowFee) return '';
+  const rows = state.noShows.map(a => {
+    const [Y, M, D] = a.date.split('-');
+    return `<div class="summary-item noshow-fee"><span>⚠️ תור שלא התקיים (${D}/${M}/${Y})</span><span>+${MoriyaNoShow.fee(a)} ₪</span></div>`;
+  }).join('');
+  return `${rows}
+    <div class="summary-item total"><span>💳 סה"כ לתשלום בתור</span><span>${state.totalPrice + state.noShowFee} ₪</span></div>`;
 }
 
 // Prefill name & phone from the signed-in client. The name starts as the one on
@@ -2023,7 +2088,8 @@ function showSuccess(name, phone, notes, isPending) {
     treatments,
     duration:       formatDuration(state.totalTime),
     durationMinutes: state.totalTime,
-    price:      `${state.totalPrice} ₪${hasInPersonPrice ? ' + עיצוב אישי (ייקבע בתור)' : ''}`,
+    price:      `${state.totalPrice} ₪${hasInPersonPrice ? ' + עיצוב אישי (ייקבע בתור)' : ''}`
+              + (state.noShowFee ? ` + ${state.noShowFee} ₪ תור שלא התקיים` : ''),
     isPending
   });
 }
@@ -2113,17 +2179,21 @@ async function openMyAppointments() {
   modal.style.display = 'flex';
   list.innerHTML = '<div class="slots-loading"><div class="spinner"></div><span>טוען את התורים שלך…</span></div>';
 
+  // All her appointments, past ones included: which upcoming appointment
+  // carries a no-show fee depends on her whole history (js/no-show.js). Only
+  // upcoming, uncancelled ones are listed.
   const { data, error } = await MoriyaAuth.sb
     .from('appointments')
     .select('*')
     .eq('user_id', MoriyaAuth.user.id)
-    .neq('status', 'cancelled')
-    .gte('date', localTodayStr())
     .order('date', { ascending: true })
     .order('start_time', { ascending: true });
 
   if (error) { list.innerHTML = '<p class="appts-empty">שגיאה בטעינת התורים 😔</p>'; return; }
-  renderApptsList(data || []);
+  const all = data || [];
+  myNoShowFees = window.MoriyaNoShow ? MoriyaNoShow.allocate(all).carriedBy : new Map();
+  const today = localTodayStr();
+  renderApptsList(all.filter(a => a.status !== 'cancelled' && a.status !== 'no_show' && a.date >= today));
   renderMyWaitlist();
 }
 window.openMyAppointments = openMyAppointments;
@@ -2168,6 +2238,9 @@ async function cancelWaitlistEntry(id) {
   openMyAppointments();
 }
 
+// carrier appointment id → the missed appointments whose fee it carries.
+let myNoShowFees = new Map();
+
 function renderApptsList(appts) {
   const list = document.getElementById('appts-list');
 
@@ -2193,6 +2266,7 @@ function renderApptsList(appts) {
     const canEdit    = MoriyaAuth.isAdmin() ||
                        (start.getTime() - Date.now()) > 48 * 60 * 60 * 1000; // up to 2 days before (admins: always)
     const svc        = (a.services || []).map(s => s.name).join(', ') || "מניקור לק ג'ל";
+    const noShowFee  = window.MoriyaNoShow ? MoriyaNoShow.sumFees(myNoShowFees.get(String(a.id))) : 0;
     // A pending/rejected urgent request has no calendar event, so it never
     // offers the normal edit/cancel actions — those only apply once Moriya
     // has decided (see js/admin.js adminApprove()/adminReject()).
@@ -2210,6 +2284,7 @@ function renderApptsList(appts) {
           <strong class="appt-when">📅 ${dateLabel} · ⏰ ${timeLabel}</strong>
           <span class="appt-svc">${svc}</span>
           <span class="appt-meta">${a.total_price} ₪ · ${a.duration_min} דק'</span>
+          ${noShowFee ? `<span class="appt-noshow">⚠️ +${noShowFee} ₪ על תור שלא התקיים · סה"כ לתשלום ${Number(a.total_price || 0) + noShowFee} ₪</span>` : ''}
         </div>
         <div class="appt-actions">${actions}</div>
       </div>`;

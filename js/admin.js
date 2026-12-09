@@ -79,6 +79,15 @@ const EMO = {
 const SITE_URL = 'https://moriya-nails.netlify.app';
 const REVIEW_LINK = `${SITE_URL}/?review=1#reviews`;
 
+// What she pays at this appointment — including a no-show fee it carries.
+function paymentLine(appt) {
+  const fee = noShowFeeOn(appt);
+  const own = Number(appt.total_price || 0);
+  return fee
+    ? `${EMO.money} לתשלום: ${ils(own + fee)} (כולל ${ils(fee)} על תור שלא התקיים)`
+    : `${EMO.money} לתשלום: ${ils(own)}`;
+}
+
 // A warm, on-brand reminder message carrying the appointment's details.
 function reminderText(appt) {
   const svc = (appt.services || []).map(s => s.name).join(' · ') || "מניקור לק ג'ל";
@@ -92,7 +101,7 @@ function reminderText(appt) {
     `${EMO.clock} ${time}`,
     `${EMO.facial} ${svc}`,
     `${EMO.hourglass} משך משוער: ${appt.duration_min} דק׳`,
-    `${EMO.money} לתשלום: ${ils(Number(appt.total_price || 0))}`,
+    paymentLine(appt),
     ``,
     `${EMO.pin} כתובת: ${STUDIO_ADDR}`,
     `${EMO.parking} הגעה וחניה: ${VENUE_MAPS}`,
@@ -160,7 +169,7 @@ function approvedText(appt) {
     `${EMO.clock} ${time}`,
     `${EMO.facial} ${svc}`,
     `${EMO.hourglass} משך משוער: ${appt.duration_min} דק׳`,
-    `${EMO.money} לתשלום: ${ils(Number(appt.total_price || 0))}`,
+    paymentLine(appt),
     ``,
     `${EMO.pin} כתובת: ${STUDIO_ADDR}`,
     `${EMO.parking} הגעה וחניה: ${VENUE_MAPS}`,
@@ -1170,9 +1179,10 @@ function monthShortLabel(key) {
 // Totals of one calendar month, split into done and still-to-come.
 function monthStats(key) {
   const appts = dash.appointments.filter(a => isRevenueAppt(a) && monthKey(a.date) === key);
+  const fees = noShowFeesByCarrier();
   let done = 0, future = 0;
   appts.forEach(a => {
-    const price = Number(a.total_price || 0);
+    const price = revenueOf(a, fees);
     if (isPastAppt(a)) done += price; else future += price;
   });
   const days = new Set(appts.map(a => a.date)).size;
@@ -1223,11 +1233,12 @@ function aggregateMonthByDay(key) {
   const n = daysInMonth(key);
   const done = Array(n).fill(0), future = Array(n).fill(0);
   const doneClients = Array(n).fill(0), futureClients = Array(n).fill(0);
+  const fees = noShowFeesByCarrier();
   dash.appointments
     .filter(a => isRevenueAppt(a) && monthKey(a.date) === key)
     .forEach(a => {
       const i = Number(a.date.slice(8, 10)) - 1;
-      const price = Number(a.total_price || 0);
+      const price = revenueOf(a, fees);
       if (isPastAppt(a)) { done[i] += price; doneClients[i] += 1; }
       else { future[i] += price; futureClients[i] += 1; }
     });
@@ -1438,11 +1449,12 @@ function exportMonthRows() {
 // Sheet 2 – one row per working day, the numbers plotted in the daily charts.
 function exportDayRows() {
   const map = new Map(); // date -> { done, future, clients }
+  const fees = noShowFeesByCarrier();
   dash.appointments
     .filter(isRevenueAppt)
     .forEach(a => {
       const e = map.get(a.date) || { done: 0, future: 0, clients: 0 };
-      const price = Number(a.total_price || 0);
+      const price = revenueOf(a, fees);
       if (isPastAppt(a)) e.done += price; else e.future += price;
       e.clients += 1;
       map.set(a.date, e);
@@ -1464,6 +1476,7 @@ function exportDayRows() {
 // Sheet 3 – every appointment on record, cancelled ones included and marked,
 // so nothing is lost even though the aggregates above leave them out.
 function exportApptRows() {
+  const fees = noShowFeesByCarrier();
   return dash.appointments
     .slice()
     .sort((a, b) => (a.date + a.start_time).localeCompare(b.date + b.start_time))
@@ -1477,6 +1490,7 @@ function exportApptRows() {
       'טיפולים': (a.services || []).map(s => s.name).join(' · '),
       'משך (דק׳)': Number(a.duration_min || 0),
       'מחיר ₪': Number(a.total_price || 0),
+      'חוב תור שלא התקיים ₪': noShowFeeOn(a, fees) || '',
       'סטטוס': STATUS_HE[effectiveStatus(a)] || a.status,
       'הערות': a.notes || '',
       'נקבע בתאריך': a.created_at ? fmtDate(String(a.created_at).slice(0, 10)) : '',
@@ -1521,7 +1535,7 @@ function exportToExcel() {
 
   // ── Sheet 3: appointment by appointment ──
   const appts = XLSX.utils.json_to_sheet(exportApptRows());
-  appts['!cols'] = colWidths([14, 14, 12, 8, 20, 15, 34, 12, 12, 12, 28, 14]);
+  appts['!cols'] = colWidths([14, 14, 12, 8, 20, 15, 34, 12, 12, 18, 12, 28, 14]);
   XLSX.utils.book_append_sheet(wb, appts, 'פירוט תורים');
 
   XLSX.writeFile(wb, `moriya-nails-report-${todayStr()}.xlsx`);
@@ -2156,6 +2170,20 @@ const isCountedAppt = a => occupiesSlot(a) && a.status !== 'pending_urgent_appro
 // no-show is left out of every revenue figure (and the clients-per-day chart).
 const isRevenueAppt = a => isCountedAppt(a) && a.status !== 'no_show';
 
+// No-show fees by the appointment that carries them (carrier id → ₪), see
+// js/no-show.js. A no-show brings in nothing itself; its fee is revenue of the
+// appointment it is collected at — "done" once that one has taken place,
+// "future" while it is still ahead — so it lands in that appointment's month.
+function noShowFeesByCarrier() {
+  const fees = new Map();
+  MoriyaNoShow.allocate(dash.appointments).carriedBy.forEach((list, id) =>
+    fees.set(id, MoriyaNoShow.sumFees(list)));
+  return fees;
+}
+const noShowFeeOn = (a, fees = noShowFeesByCarrier()) => fees.get(String(a.id)) || 0;
+// What an appointment brings in: its own price plus any no-show fee it carries.
+const revenueOf = (a, fees) => Number(a.total_price || 0) + noShowFeeOn(a, fees);
+
 // Do two appointments occupy overlapping time on the same day? Used to find
 // which other pending urgent requests lose the slot when one is approved.
 function overlaps(a, b) {
@@ -2217,7 +2245,9 @@ function renderAppointments() {
   } else if (dash.apptFilter === 'cancelled') {
     list = list.filter(a => effectiveStatus(a) === 'cancelled');
   } else if (dash.apptFilter === 'done') {
-    list = list.filter(isDoneAppt);
+    // A no-show stays among the past appointments, so the card Moriya just
+    // marked doesn't vanish from under her and she can undo it right there.
+    list = list.filter(a => isDoneAppt(a) || a.status === 'no_show');
   }
   // Old rows stay in the database for the reports and the Excel export, but
   // fall off the admin screen once they're no longer recent.
@@ -2228,6 +2258,10 @@ function renderAppointments() {
     box.innerHTML = '<p class="avail-empty">אין תורים להצגה.</p>';
     return;
   }
+
+  // Which appointment carries which no-show fee — worked out over every
+  // appointment, not just the ones on screen (see js/no-show.js).
+  const noShowAlloc = MoriyaNoShow.allocate(dash.appointments);
 
   box.innerHTML = list.map(a => {
     const time = (a.start_time || '').slice(0, 5);
@@ -2261,12 +2295,17 @@ function renderAppointments() {
     // clients add treatments on the spot — so a completed appointment keeps one
     // action: correcting its treatment list.
     const servicesBtn = `<button class="appt-btn services" data-id="${a.id}">💅 עריכת טיפולים</button>`;
+    // A past appointment the client neither came to nor cancelled in time.
+    // Marking it charges her its full price at her next appointment.
+    const noShowBtn = a.status === 'no_show'
+      ? `<button class="appt-btn noshow-undo" data-id="${a.id}">↩️ ביטול סימון "לא התקיים"</button>`
+      : `<button class="appt-btn noshow" data-id="${a.id}">🚫 תור שלא התקיים</button>`;
     const pendingBtns = `
       <button class="appt-btn approve" data-id="${a.id}">✅ אישור</button>
       <button class="appt-btn reject" data-id="${a.id}">❌ דחייה</button>`;
     const actions = statusKey === 'pending_urgent_approval' ? pendingBtns
       : statusKey === 'rejected' ? rejectedBtn
-      : cancelledLike ? cancelledBtn : past ? servicesBtn : `
+      : cancelledLike ? cancelledBtn : past ? `${servicesBtn}${noShowBtn}` : `
       ${movedBtn}
       ${remindBtn}
       <button class="appt-btn edit" data-id="${a.id}">הזזה</button>
@@ -2275,12 +2314,14 @@ function renderAppointments() {
     const cancelBy = cancelledLike ? cancelledByLabel(a) : null;
     const cancelledAt = cancelTs
       ? `<div class="aac-cancelled-at">🚫 בוטל ב-${fmtDateTime(cancelTs)}${cancelBy ? ` ע"י ${cancelBy}` : ''}</div>` : '';
+    const noShowLine = noShowFeeLine(a, noShowAlloc);
     return `<div class="admin-appt-card ${cancelledLike ? 'is-cancelled' : ''}${past ? ' is-past' : ''}">
       <div class="aac-main">
         <div class="aac-when"><strong>📅 ${fmtDate(a.date)}</strong> · ⏰ ${time} <span class="aac-dow">(${dowLabel(a.date)})</span></div>
         <div class="aac-client">👤 ${a.client_name} · 📞 ${a.client_phone || '—'}</div>
         <div class="aac-svc">${svc}</div>
         ${cancelledAt}
+        ${noShowLine}
       </div>
       <div class="aac-side">
         <span class="aac-price">${ils(Number(a.total_price || 0))}</span>
@@ -2303,6 +2344,10 @@ function renderAppointments() {
     b.addEventListener('click', () => openReschedule(b.dataset.id)));
   box.querySelectorAll('.appt-btn.services').forEach(b =>
     b.addEventListener('click', () => openServiceEditor(b.dataset.id)));
+  box.querySelectorAll('.appt-btn.noshow').forEach(b =>
+    b.addEventListener('click', () => markNoShow(b.dataset.id)));
+  box.querySelectorAll('.appt-btn.noshow-undo').forEach(b =>
+    b.addEventListener('click', () => undoNoShow(b.dataset.id)));
   box.querySelectorAll('.appt-btn.cancel').forEach(b =>
     b.addEventListener('click', () => adminCancel(b.dataset.id)));
   box.querySelectorAll('.appt-btn.approve').forEach(b =>
@@ -3502,6 +3547,58 @@ function recalcServiceEdit() {
     fb.textContent = '';
     fb.className = 'avail-feedback';
   }
+}
+
+// ─── No-show fees ─────────────────────────────────────────────────────────────
+// The fee line on a card: on an appointment that carries a missed one's fee,
+// what to collect; on the missed one itself, where its fee stands.
+function noShowFeeLine(a, alloc) {
+  const shortDate = d => d.split('-').reverse().slice(0, 2).join('/');
+  const carried = alloc.carriedBy.get(String(a.id));
+  if (carried && carried.length) {
+    const fee   = MoriyaNoShow.sumFees(carried);
+    const dates = carried.map(n => shortDate(n.date)).join(', ');
+    return `<div class="aac-noshow">⚠️ +${ils(fee)} על תור שלא התקיים (${dates}) · סה"כ לגבייה ${ils(Number(a.total_price || 0) + fee)}</div>`;
+  }
+  if (a.status !== 'no_show' || !MoriyaNoShow.fee(a)) return '';
+  const carrier = alloc.carrierOf.get(String(a.id));
+  const text = !carrier ? 'החוב ייגבה בתור הבא שהלקוחה תקבע'
+    : MoriyaNoShow.isPast(carrier) ? `החוב נגבה בתור מ-${shortDate(carrier.date)}`
+    : `החוב ייגבה בתור ב-${shortDate(carrier.date)}`;
+  return `<div class="aac-noshow">💸 ${text}</div>`;
+}
+
+async function markNoShow(id) {
+  const appt = dash.appointments.find(a => String(a.id) === String(id));
+  if (!appt || !isPastAppt(appt) || ['cancelled', 'rejected', 'no_show'].includes(appt.status)) return;
+  const ok = await confirmDialog({
+    icon: '🚫', title: 'לסמן כתור שלא התקיים?',
+    message: `${appt.client_name} לא הגיעה ולא ביטלה בזמן. בקביעת התור הבא היא תקבל הודעה, ומלוא מחיר התור (${ils(Number(appt.total_price || 0))}) יתווסף לתשלום.`,
+    confirmText: 'כן, לא התקיים', cancelText: 'חזרה'
+  });
+  if (!ok) return;
+  const patch = { status: 'no_show', no_show_at: new Date().toISOString() };
+  const { error } = await MoriyaAuth.sb.from('appointments').update(patch).eq('id', appt.id);
+  if (error) { alert('שגיאה בעדכון: ' + error.message); return; }
+  Object.assign(appt, patch);
+  renderKPIs(); renderCharts(); renderAppointments(); refreshDayView();
+}
+
+// A mistaken mark: the appointment is back to a completed one and the fee is gone.
+async function undoNoShow(id) {
+  const appt = dash.appointments.find(a => String(a.id) === String(id));
+  if (!appt || appt.status !== 'no_show') return;
+  const ok = await confirmDialog({
+    icon: '↩️', title: 'לבטל את הסימון?',
+    message: 'התור יחזור להיות תור שבוצע, והלקוחה לא תחויב עליו.',
+    confirmText: 'כן, לבטל סימון', cancelText: 'חזרה', tone: 'default'
+  });
+  if (!ok) return;
+  const patch = { status: 'done', no_show_at: null };
+  const { error } = await MoriyaAuth.sb.from('appointments').update(patch).eq('id', appt.id);
+  if (error) { alert('שגיאה בעדכון: ' + error.message); return; }
+  Object.assign(appt, patch);
+  renderKPIs(); renderCharts(); renderAppointments(); refreshDayView();
 }
 
 function openServiceEditor(id) {
