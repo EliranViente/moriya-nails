@@ -3,6 +3,9 @@
   "version": "1.0.0",
   "description": "Moriya Nails website + Google Calendar booking (Netlify serverless functions)",
   "private": true,
+  "scripts": {
+    "test": "node --test tests/*.test.js"
+  },
   "dependencies": {
     "@sentry/node": "^11.21.0",
     "google-auth-library": "^9.15.1",

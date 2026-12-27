@@ -5,6 +5,11 @@
 [build]
   publish = "."
   functions = "netlify/functions"
+  # Run the automated tests (tests/) on every deploy. If any test fails the
+  # build fails, nothing is published, and the live site stays on the last
+  # version that passed. The tests never touch the real Supabase, Google
+  # Calendar or Resend — see tests/helpers/sandbox.js.
+  command = "npm test"
 
 # Map the frontend's /api/* calls to the serverless functions
 [[redirects]]

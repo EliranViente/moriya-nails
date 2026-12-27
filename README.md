@@ -91,6 +91,28 @@ For local use, `http://localhost:3001` is already correct.
 
 ---
 
+## Automated tests
+
+`npm test` runs everything in `tests/`: every script parses, every Netlify
+function loads, the booking-slot math, calendar text, treatment catalogue,
+no-show fees, request checks and admin-only guards, and the pages' file links.
+No extra packages are needed (Node's built-in test runner).
+
+The tests never reach a real service: `tests/helpers/sandbox.js` removes every
+Supabase / Google / Resend / Sentry key and blocks all network calls, so they are
+safe to run anywhere, including inside Netlify's build.
+
+**They gate every deploy.** `netlify.toml` sets the build command to `npm test`.
+If a test fails, the Netlify build fails and nothing is published; the live site
+stays on the last version that passed. GitHub Actions
+(`.github/workflows/tests.yml`) runs the same tests on every push and pull
+request, so a failure also shows on GitHub before merging.
+
+Note: the two base-treatment prices live both in `index.html` and in
+`js/treatments.js`. A test checks they match, so change both together.
+
+---
+
 ## The logo
 
 The real Moriya Nails logo lives at `images/logo.jpg` and appears automatically in the
